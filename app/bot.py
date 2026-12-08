@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import time
+
 from aiogram import Bot, Dispatcher
 from aiogram.filters import CommandStart
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
@@ -7,6 +10,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, W
 from . import config
 
 dp = Dispatcher()
+
+bot_state: dict = {"started": False, "username": None, "error": None, "ts": None}
 
 
 def main_keyboard() -> InlineKeyboardMarkup:
@@ -32,4 +37,14 @@ async def cmd_start(message: Message) -> None:
 
 async def start_bot() -> None:
     bot = Bot(token=config.BOT_TOKEN)
+
+    while True:
+        try:
+            me = await bot.me()
+            bot_state.update(started=True, username=me.username, error=None, ts=time.time())
+            break
+        except Exception as exc:  # noqa: BLE001 - сеть может быть недоступна при старте
+            bot_state.update(started=False, error=repr(exc), ts=time.time())
+            await asyncio.sleep(5)
+
     await dp.start_polling(bot)

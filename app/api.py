@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import auth, config
+from .bot import bot_state
 from .db import get_db
 
 app = FastAPI(title="Meme Exchange")
@@ -356,3 +357,8 @@ async def index() -> FileResponse:
 @app.get("/health")
 async def health() -> dict:
     return {"ok": True}
+
+
+@app.get("/api/status")
+async def status() -> dict:
+    return bot_state
