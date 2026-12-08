@@ -259,6 +259,10 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             (new_price, data.amount, meme["id"]),
         )
         await db.execute(
+            "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
+            (meme["id"], new_price, int(time.time())),
+        )
+        await db.execute(
             "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
             (u["id"], meme["id"], "buy", data.amount, meme["price"]),
         )
@@ -299,6 +303,10 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         await db.execute(
             "UPDATE memes SET price=?, circulating=MAX(0, circulating-?) WHERE id=?",
             (new_price, data.amount, meme["id"]),
+        )
+        await db.execute(
+            "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
+            (meme["id"], new_price, int(time.time())),
         )
         await db.execute(
             "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",

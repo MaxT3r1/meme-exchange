@@ -25,6 +25,7 @@ let currencyDross = 5000;
 let ownerFree = false;
 let drossPerStar = 100;
 let detailId = null;
+let refreshing = false;
 let period = '24h';
 let lastDetail = null;
 
@@ -215,72 +216,127 @@ function detailHTML(d) {
     </div>`;
 }
 
+function timeLabel(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
 function drawChart() {
   const canvas = document.getElementById('chart');
   if (!canvas || !lastDetail) return;
+
   const pts = lastDetail.history || [];
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth || 320;
-  const h = canvas.clientHeight || 200;
+  const h = canvas.clientHeight || 220;
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
 
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  ctx.font = '10px monospace';
 
   if (pts.length < 2) {
     ctx.fillStyle = '#6f8f6f';
     ctx.font = '12px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('Мало данных — график появится позже', w / 2, h / 2);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Мало данных — график появится после первых сделок', w / 2, h / 2);
     return;
   }
+
+  const padL = 46;
+  const padR = 10;
+  const padT = 12;
+  const padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
 
   const prices = pts.map((p) => p.p);
   let min = Math.min(...prices);
   let max = Math.max(...prices);
   if (max === min) { max += 1; min -= 1; }
-  const pad = (max - min) * 0.15;
-  min -= pad; max += pad;
+  const span = max - min;
+  min -= span * 0.12;
+  max += span * 0.12;
 
-  const x = (i) => 8 + (i / (pts.length - 1)) * (w - 16);
-  const y = (v) => h - 10 - ((v - min) / (max - min)) * (h - 20);
+  const x = (i) => padL + (i / (pts.length - 1)) * plotW;
+  const y = (v) => padT + (1 - (v - min) / (max - min)) * plotH;
 
-  ctx.strokeStyle = '#1e2d1e';
-  ctx.lineWidth = 1;
-  for (let g = 0; g < 4; g++) {
-    const yy = 10 + (g * (h - 20)) / 3;
+  const up = prices[prices.length - 1] >= prices[0];
+  const color = up ? '#6bff6b' : '#ff5d5d';
+
+  // горизонтальная сетка + цены
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let g = 0; g <= 4; g++) {
+    const value = max - (g / 4) * (max - min);
+    const yy = y(value);
+    ctx.strokeStyle = '#1a261a';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(8, yy);
-    ctx.lineTo(w - 8, yy);
+    ctx.moveTo(padL, yy);
+    ctx.lineTo(w - padR, yy);
     ctx.stroke();
+    ctx.fillStyle = '#6f8f6f';
+    ctx.fillText(fmt(value), padL - 6, yy);
   }
 
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, 'rgba(107,255,107,.28)');
-  grad.addColorStop(1, 'rgba(107,255,107,0)');
+  // вертикальная сетка + время
+  ctx.textBaseline = 'top';
+  for (let g = 0; g < 4; g++) {
+    const index = Math.round((g / 3) * (pts.length - 1));
+    const xx = x(index);
+    ctx.strokeStyle = '#141d14';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xx, padT);
+    ctx.lineTo(xx, h - padB);
+    ctx.stroke();
+    ctx.fillStyle = '#6f8f6f';
+    ctx.textAlign = g === 0 ? 'left' : g === 3 ? 'right' : 'center';
+    ctx.fillText(timeLabel(pts[index].t), xx, h - padB + 6);
+  }
+
+  // заливка под графиком
+  const grad = ctx.createLinearGradient(0, padT, 0, h - padB);
+  grad.addColorStop(0, up ? 'rgba(107,255,107,.28)' : 'rgba(255,93,93,.25)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.beginPath();
   ctx.moveTo(x(0), y(prices[0]));
   for (let i = 1; i < pts.length; i++) ctx.lineTo(x(i), y(prices[i]));
-  ctx.lineTo(x(pts.length - 1), h - 10);
-  ctx.lineTo(x(0), h - 10);
+  ctx.lineTo(x(pts.length - 1), h - padB);
+  ctx.lineTo(x(0), h - padB);
   ctx.closePath();
   ctx.fillStyle = grad;
   ctx.fill();
 
+  // линия
   ctx.beginPath();
   ctx.moveTo(x(0), y(prices[0]));
   for (let i = 1; i < pts.length; i++) ctx.lineTo(x(i), y(prices[i]));
-  ctx.strokeStyle = '#6bff6b';
+  ctx.strokeStyle = color;
   ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
   ctx.stroke();
 
-  const lx = x(pts.length - 1);
-  const ly = y(prices[prices.length - 1]);
+  // пунктир текущей цены
+  const lastY = y(prices[prices.length - 1]);
+  ctx.setLineDash([4, 4]);
+  ctx.globalAlpha = 0.5;
+  ctx.strokeStyle = color;
   ctx.beginPath();
-  ctx.arc(lx, ly, 3, 0, Math.PI * 2);
-  ctx.fillStyle = '#6bff6b';
+  ctx.moveTo(padL, lastY);
+  ctx.lineTo(w - padR, lastY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  // точка текущей цены
+  ctx.beginPath();
+  ctx.arc(x(pts.length - 1), lastY, 3, 0, Math.PI * 2);
+  ctx.fillStyle = color;
   ctx.fill();
 }
 
@@ -472,6 +528,16 @@ document.querySelectorAll('.tabs button').forEach((btn) => {
   });
 });
 
+async function silentRefresh() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    await loadMe();
+    await render();
+  } catch (e) { /* тихо */ }
+  refreshing = false;
+}
+
 (async function init() {
   try {
     await loadMe();
@@ -479,8 +545,8 @@ document.querySelectorAll('.tabs button').forEach((btn) => {
   } catch (e) {
     view.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
-  setInterval(async () => {
-    if (detailId === null && tab !== 'market') return;
-    try { await loadMe(); await render(); } catch (e) { /* тихо */ }
-  }, 8000);
+
+  // страница мема обновляется быстро, рынок — пореже
+  setInterval(() => { if (detailId !== null) silentRefresh(); }, 3000);
+  setInterval(() => { if (detailId === null && tab === 'market') silentRefresh(); }, 6000);
 })();

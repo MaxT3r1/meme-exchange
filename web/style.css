@@ -167,7 +167,7 @@ main {
 .chart-tabs button.active { color: var(--green); border-color: var(--green-dim); background: rgba(107, 255, 107, .08); }
 
 .chart {
-  display: block; width: 100%; height: 200px;
+  display: block; width: 100%; height: 220px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   margin-bottom: 14px;
 }
