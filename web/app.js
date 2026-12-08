@@ -25,6 +25,8 @@ let currencyDross = 5000;
 let ownerFree = false;
 let drossPerStar = 100;
 let sellFee = 0.002;
+let withdrawMin = 100;
+let withdrawFee = 0.02;
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -60,6 +62,8 @@ async function loadMe() {
   ownerFree = !!me.owner_free;
   drossPerStar = me.dross_per_star || 100;
   sellFee = me.sell_fee ?? 0.002;
+  withdrawMin = me.withdraw_min_stars || 100;
+  withdrawFee = me.withdraw_fee ?? 0.02;
   document.getElementById('balance').textContent = fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -144,7 +148,56 @@ function portfolioHTML(d) {
       <div><span>P/L</span><b class="${profitUp ? 'up' : 'down'}">${profitUp ? '+' : ''}${fmt(d.profit)}</b></div>
     </div>
     <div class="section-title">Портфель</div>
-    <div class="cards">${items}</div>`;
+    <div class="cards">${items}</div>
+    ${withdrawHTML(d)}`;
+}
+
+function withdrawStatus(status) {
+  if (status === 'paid') return '✅ выплачено';
+  if (status === 'rejected') return '❌ отклонено, DROSS возвращены';
+  return '⏳ в обработке';
+}
+
+function withdrawHTML(d) {
+  const rows = (d.withdrawals || []).map((w) => `
+    <div class="board-row">
+      <div class="grow">${w.stars} ⭐ · ${fmt(w.dross)} DROSS</div>
+      <div class="sub">${withdrawStatus(w.status)}</div>
+    </div>`).join('');
+
+  return `<div class="section-title">Вывод в ⭐ <span>от ${withdrawMin} · комиссия ${(withdrawFee * 100).toFixed(0)}%</span></div>
+    <div class="form">
+      <label>Сколько звёзд вывести
+        <input id="w-stars" type="number" min="${withdrawMin}" value="${withdrawMin}" oninput="updateWithdrawHint()">
+      </label>
+      <div class="trade-total"><span>Спишется</span><b id="w-total">—</b></div>
+      <div class="sub" id="w-hint">Заявка уйдёт владельцу, он выплатит звёзды вручную.</div>
+      <button class="claim" onclick="submitWithdraw()">Вывести</button>
+    </div>
+    ${rows ? `<div class="board">${rows}</div>` : ''}`;
+}
+
+function updateWithdrawHint() {
+  const input = document.getElementById('w-stars');
+  const totalEl = document.getElementById('w-total');
+  if (!input || !totalEl) return;
+  const stars = Math.max(0, parseInt(input.value, 10) || 0);
+  const total = Math.ceil(stars * drossPerStar * (1 + withdrawFee));
+  totalEl.textContent = `${fmt(total)} DROSS`;
+}
+
+async function submitWithdraw() {
+  const input = document.getElementById('w-stars');
+  if (!input) return;
+  const stars = parseInt(input.value, 10);
+  if (!stars || stars < withdrawMin) return toast(`Минимум ${withdrawMin} ⭐`, true);
+
+  try {
+    const r = await api('/withdraw', { method: 'POST', body: JSON.stringify({ stars }) });
+    toast(`Заявка на ${r.stars} ⭐ создана`);
+    await loadMe();
+    await render();
+  } catch (e) { toast(e.message, true); }
 }
 
 function topHTML(d) {
@@ -466,6 +519,7 @@ async function render() {
     view.innerHTML = marketHTML(d.memes, d.market_cap, d.trending);
   } else if (tab === 'portfolio') {
     view.innerHTML = portfolioHTML(await api('/portfolio'));
+    updateWithdrawHint();
   } else if (tab === 'top') {
     view.innerHTML = topHTML(await api('/leaderboard'));
   } else if (tab === 'create') {

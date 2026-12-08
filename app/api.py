@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, config, currency, payments
+from . import auth, config, currency, payments, withdrawals
 from .bot import bot_state
 from .db import get_db
 
@@ -96,6 +96,10 @@ class MemeIn(BaseModel):
     meme_id: int
 
 
+class WithdrawIn(BaseModel):
+    stars: int = Field(ge=1, le=1_000_000)
+
+
 class DraftIn(BaseModel):
     ticker: str
     title: str
@@ -137,6 +141,8 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "currency_dross_price": config.CURRENCY_DROSS_PRICE,
         "dross_per_star": config.DROSS_PER_STAR,
         "sell_fee": config.SELL_FEE,
+        "withdraw_min_stars": config.WITHDRAW_MIN_STARS,
+        "withdraw_fee": config.WITHDRAW_FEE,
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
     }
 
@@ -409,6 +415,7 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
         "invested": round(invested, 2),
         "profit": round(total_value - invested, 2),
         "net_worth": round(balance + total_value, 2),
+        "withdrawals": await withdrawals.list_withdrawals(user["id"]),
     }
 
 
@@ -550,6 +557,21 @@ async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user
         raise HTTPException(status_code=500, detail="Не удалось создать валюту")
 
     return {"ok": True, "meme_id": meme_id, "cost": price}
+
+
+@app.post("/api/withdraw")
+async def withdraw_dross(data: WithdrawIn, user: dict = Depends(current_user)) -> dict:
+    try:
+        request = await withdrawals.create_withdrawal(user["id"], data.stars)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        await payments.notify_withdrawal_owner(user, request)
+    except Exception:  # noqa: BLE001 - заявка уже создана, уведомление не критично
+        pass
+
+    return {"ok": True, **request}
 
 
 # ---------- static ----------

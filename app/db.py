@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS currency_drafts (
     meme_id     INTEGER,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS withdrawals (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    stars       INTEGER NOT NULL,
+    dross       INTEGER NOT NULL,
+    fee         INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 # slug, title, emoji, theme, rarity, base_price

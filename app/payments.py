@@ -30,3 +30,29 @@ async def create_currency_invoice(draft_id: int, title: str) -> str:
             "prices": [{"label": "Создание валюты", "amount": config.CURRENCY_STARS}],
         },
     )
+
+
+async def notify_withdrawal_owner(user: dict, request: dict) -> None:
+    name = user.get("first_name") or "Игрок"
+    username = user.get("username")
+    who = name + (f" (@{username})" if username else "")
+
+    text = (
+        f"💸 Заявка на вывод #{request['id']}\n"
+        f"Игрок: {who}\n"
+        f"Звёзды: {request['stars']} ⭐\n"
+        f"Списано: {request['dross']} DROSS (комиссия {request['fee']})\n\n"
+        "Выплати звёзды вручную и подтверди заявку."
+    )
+    keyboard = {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Выплачено", "callback_data": f"wd:paid:{request['id']}"},
+                {"text": "❌ Отклонить", "callback_data": f"wd:reject:{request['id']}"},
+            ]
+        ]
+    }
+    await tg_call(
+        "sendMessage",
+        {"chat_id": config.OWNER_TG_ID, "text": text, "reply_markup": keyboard},
+    )

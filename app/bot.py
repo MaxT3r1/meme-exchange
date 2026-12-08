@@ -19,7 +19,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import config
+from . import config, withdrawals
 from .currency import credit_dross, finalize_draft
 
 dp = Dispatcher(storage=MemoryStorage())
@@ -180,6 +180,42 @@ async def on_amount(message: Message, state: FSMContext) -> None:
 
     await state.clear()
     await send_topup_invoice(message.bot, message.chat.id, amount)
+
+
+@dp.callback_query(F.data.startswith("wd:"))
+async def on_withdraw_action(callback: CallbackQuery) -> None:
+    if callback.from_user.id != config.OWNER_TG_ID:
+        await callback.answer("Только владелец", show_alert=True)
+        return
+
+    try:
+        _, action, raw_id = callback.data.split(":", 2)
+        withdrawal_id = int(raw_id)
+    except ValueError:
+        await callback.answer("Ошибка", show_alert=True)
+        return
+
+    status = "paid" if action == "paid" else "rejected"
+    item = await withdrawals.set_status(withdrawal_id, status)
+    if not item:
+        await callback.answer("Заявка не найдена", show_alert=True)
+        return
+
+    await callback.answer("Готово")
+    try:
+        suffix = "выплачено" if status == "paid" else "отклонено"
+        await callback.message.edit_text(f"{callback.message.text}\n\nСтатус: {suffix}")
+    except Exception:  # noqa: BLE001
+        pass
+
+    if item.get("tg_id"):
+        if status == "paid":
+            await callback.bot.send_message(item["tg_id"], f"✅ Вывод {item['stars']} ⭐ выполнен.")
+        else:
+            await callback.bot.send_message(
+                item["tg_id"],
+                f"❌ Заявка на вывод отклонена. {item['dross']} DROSS возвращены на баланс.",
+            )
 
 
 @dp.pre_checkout_query()
