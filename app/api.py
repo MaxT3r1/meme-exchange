@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import auth, clicker, config, currency, payments, withdrawals
 from .bot import bot_state
 from .db import get_db
+from .money import money_operation
 
 app = FastAPI(title="Meme Exchange")
 
@@ -226,6 +227,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/claim")
+@money_operation
 async def claim(user: dict = Depends(current_user)) -> dict:
     today = date.today()
     async with get_db() as db:
@@ -372,6 +374,7 @@ async def clicker_state(user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/click")
+@money_operation
 async def click(user: dict = Depends(current_user)) -> dict:
     wait = clicker.check_click_rate(user["id"])
     if wait > 0:
@@ -420,6 +423,7 @@ class UpgradeIn(BaseModel):
 
 
 @app.post("/api/clicker/upgrade")
+@money_operation
 async def clicker_upgrade(data: UpgradeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         row = await clicker.ensure(db, user["id"])
@@ -497,6 +501,7 @@ async def meme_icon(meme_id: int) -> Response:
 
 
 @app.post("/api/buy")
+@money_operation
 async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
@@ -529,26 +534,35 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             )
             if cursor.rowcount != 1:
                 raise HTTPException(status_code=400, detail="Не хватает DROSS")
-        await db.execute(
-            "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
-            "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
-            "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)/(holdings.amount+excluded.amount), "
-            "amount=holdings.amount+excluded.amount",
-            (u["id"], meme["id"], data.amount, fill),
-        )
-        await db.execute(
-            "UPDATE memes SET price=?, circulating=circulating+? WHERE id=?",
-            (new_price, data.amount, meme["id"]),
-        )
-        await db.execute(
-            "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
-            (meme["id"], new_price, int(time.time())),
-        )
-        await db.execute(
-            "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
-            (u["id"], meme["id"], "buy", data.amount, fill),
-        )
-        await db.commit()
+        try:
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
+                "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)/(holdings.amount+excluded.amount), "
+                "amount=holdings.amount+excluded.amount",
+                (u["id"], meme["id"], data.amount, fill),
+            )
+            await db.execute(
+                "UPDATE memes SET price=?, circulating=circulating+? WHERE id=?",
+                (new_price, data.amount, meme["id"]),
+            )
+            await db.execute(
+                "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
+                (meme["id"], new_price, int(time.time())),
+            )
+            await db.execute(
+                "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
+                (u["id"], meme["id"], "buy", data.amount, fill),
+            )
+            await db.commit()
+        except Exception:  # noqa: BLE001 - компенсация при сбое посреди операции
+            if not unlimited:
+                await db.execute(
+                    "UPDATE users SET balance=ROUND(balance+?, 6), xp=MAX(0, xp-?) WHERE id=?",
+                    (cost, data.amount * 10, u["id"]),
+                )
+                await db.commit()
+            raise
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (u["id"],))
 
     _invalidate_candles(meme["id"])
@@ -561,6 +575,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/sell")
+@money_operation
 async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
@@ -599,29 +614,44 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if cursor.rowcount != 1:
             raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
-        await db.execute("UPDATE users SET balance=ROUND(balance+?, 6), xp=xp+? WHERE id=?", (revenue, data.amount * 5, user["id"]))
-        if fee > 0:
-            owners = await db.execute_fetchall("SELECT id FROM users WHERE tg_id=?", (config.OWNER_TG_ID,))
-            if owners:
-                await db.execute("UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (fee, owners[0]["id"]))
-            else:
+        paid = False
+        try:
+            if fee > 0:
+                owners = await db.execute_fetchall("SELECT id FROM users WHERE tg_id=?", (config.OWNER_TG_ID,))
+                if owners:
+                    await db.execute("UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (fee, owners[0]["id"]))
+                else:
+                    await db.execute(
+                        "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
+                        (config.OWNER_TG_ID, None, "Владелец", fee),
+                    )
+            await db.execute(
+                "UPDATE memes SET price=?, circulating=MAX(0, circulating-?) WHERE id=?",
+                (new_price, data.amount, meme["id"]),
+            )
+            await db.execute(
+                "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
+                (meme["id"], new_price, int(time.time())),
+            )
+            await db.execute(
+                "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
+                (user["id"], meme["id"], "sell", data.amount, fill),
+            )
+            await db.execute(
+                "UPDATE users SET balance=ROUND(balance+?, 6), xp=xp+? WHERE id=?",
+                (revenue, data.amount * 5, user["id"]),
+            )
+            paid = True
+            await db.commit()
+        except Exception:  # noqa: BLE001 - возвращаем монеты, если доход не начислен
+            if not paid:
                 await db.execute(
-                    "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
-                    (config.OWNER_TG_ID, None, "Владелец", fee),
+                    "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+                    "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
+                    (user["id"], meme["id"], data.amount, holding["avg_price"]),
                 )
-        await db.execute(
-            "UPDATE memes SET price=?, circulating=MAX(0, circulating-?) WHERE id=?",
-            (new_price, data.amount, meme["id"]),
-        )
-        await db.execute(
-            "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
-            (meme["id"], new_price, int(time.time())),
-        )
-        await db.execute(
-            "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
-            (user["id"], meme["id"], "sell", data.amount, fill),
-        )
-        await db.commit()
+                await db.commit()
+            raise
 
     _invalidate_candles(meme["id"])
     return {"ok": True, "revenue": revenue, "fee": fee, "price": round(new_price, 6)}
@@ -633,6 +663,7 @@ class HypeIn(BaseModel):
 
 
 @app.post("/api/hype")
+@money_operation
 async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
@@ -657,8 +688,17 @@ async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
             )
             if cursor.rowcount != 1:
                 raise HTTPException(status_code=400, detail="Не хватает DROSS на хайп")
-        await db.execute("UPDATE memes SET hype=hype+? WHERE id=?", (data.amount, meme["id"]))
-        await db.commit()
+        try:
+            await db.execute("UPDATE memes SET hype=hype+? WHERE id=?", (data.amount, meme["id"]))
+            await db.commit()
+        except Exception:  # noqa: BLE001 - возвращаем DROSS, если хайп не начислился
+            if not unlimited:
+                await db.execute(
+                    "UPDATE users SET balance=ROUND(balance+?, 6), xp=MAX(0, xp-?) WHERE id=?",
+                    (cost, data.amount * 5, u["id"]),
+                )
+                await db.commit()
+            raise
 
     return {
         "ok": True,
@@ -758,6 +798,7 @@ async def wallet_topup(data: TopupIn, user: dict = Depends(current_user)) -> dic
 
 
 @app.post("/api/wallet/transfer")
+@money_operation
 async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) -> dict:
     amount = round(float(data.amount), 6)
     if amount <= 0:
@@ -771,15 +812,23 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
         )
         if cursor.rowcount != 1:
             raise HTTPException(status_code=400, detail="Недостаточно DROSS")
-        await db.execute(
-            "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
-            (amount, recipient["id"]),
-        )
-        await db.execute(
-            "INSERT INTO transfers(from_user, to_user, kind, amount) VALUES(?,?,?,?)",
-            (user["id"], recipient["id"], "dross", amount),
-        )
-        await db.commit()
+        try:
+            await db.execute(
+                "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+                (amount, recipient["id"]),
+            )
+            await db.execute(
+                "INSERT INTO transfers(from_user, to_user, kind, amount) VALUES(?,?,?,?)",
+                (user["id"], recipient["id"], "dross", amount),
+            )
+            await db.commit()
+        except Exception:  # noqa: BLE001 - возвращаем DROSS отправителю
+            await db.execute(
+                "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+                (amount, user["id"]),
+            )
+            await db.commit()
+            raise
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
 
     return {
@@ -790,6 +839,7 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
 
 
 @app.post("/api/wallet/transfer-coin")
+@money_operation
 async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         recipient = await find_recipient(db, data.to, user["id"])
@@ -819,19 +869,28 @@ async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(curren
         if cursor.rowcount != 1:
             raise HTTPException(status_code=400, detail="Недостаточно монет")
 
-        await db.execute(
-            "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
-            "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
-            "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)"
-            "/(holdings.amount+excluded.amount), "
-            "amount=holdings.amount+excluded.amount",
-            (recipient["id"], data.meme_id, data.amount, meme["price"]),
-        )
-        await db.execute(
-            "INSERT INTO transfers(from_user, to_user, kind, meme_id, amount) VALUES(?,?,?,?,?)",
-            (user["id"], recipient["id"], "coin", data.meme_id, data.amount),
-        )
-        await db.commit()
+        try:
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
+                "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)"
+                "/(holdings.amount+excluded.amount), "
+                "amount=holdings.amount+excluded.amount",
+                (recipient["id"], data.meme_id, data.amount, meme["price"]),
+            )
+            await db.execute(
+                "INSERT INTO transfers(from_user, to_user, kind, meme_id, amount) VALUES(?,?,?,?,?)",
+                (user["id"], recipient["id"], "coin", data.meme_id, data.amount),
+            )
+            await db.commit()
+        except Exception:  # noqa: BLE001 - возвращаем монеты отправителю
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+                "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
+                (user["id"], data.meme_id, data.amount, holdings[0]["avg_price"]),
+            )
+            await db.commit()
+            raise
 
     return {"ok": True, "to": recipient.get("username") or recipient.get("first_name")}
 
@@ -965,6 +1024,7 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
 
 
 @app.post("/api/currency/create-free")
+@money_operation
 async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     if user["tg_id"] != config.OWNER_TG_ID:
         raise HTTPException(status_code=403, detail="Бесплатное создание доступно только владельцу")
@@ -1003,6 +1063,7 @@ async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)
 
 
 @app.post("/api/withdraw")
+@money_operation
 async def withdraw_dross(data: WithdrawIn, user: dict = Depends(current_user)) -> dict:
     try:
         request = await withdrawals.create_withdrawal(user["id"], data.stars)
@@ -1034,7 +1095,13 @@ async def health() -> dict:
 
 @app.get("/api/status")
 async def status() -> dict:
-    return bot_state
+    return {
+        "started": bool(bot_state.get("started")),
+        "polling": bool(bot_state.get("polling")),
+        "username": bot_state.get("username"),
+        "error": bool(bot_state.get("error")),
+        "ts": bot_state.get("ts"),
+    }
 
 
 @app.get("/api/db")

@@ -5,6 +5,7 @@ import time
 
 from . import config
 from .db import get_db
+from .money import money_operation
 
 TICKER_RE = re.compile(r"^[A-Z0-9]{3,6}$")
 
@@ -90,6 +91,7 @@ async def finalize_draft(draft_id: int) -> int | None:
         return meme_id
 
 
+@money_operation
 async def credit_dross(tg_id: int, amount: int, username: str | None = None, first_name: str | None = None) -> int:
     """Зачисляет DROSS пользователю по его Telegram id (создаёт, если ещё нет)."""
     async with get_db() as db:

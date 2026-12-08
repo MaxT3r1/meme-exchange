@@ -219,8 +219,29 @@ async def on_amount(message: Message, state: FSMContext) -> None:
     await send_topup_invoice(message.bot, message.chat.id, amount)
 
 
+def withdraw_buttons(withdrawal_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Выплачено", callback_data=f"wd:paid:{withdrawal_id}"),
+                InlineKeyboardButton(text="❌ Отклонить", callback_data=f"wd:reject:{withdrawal_id}"),
+            ]
+        ]
+    )
+
+
+def withdraw_confirm_buttons(withdrawal_id: int, action: str) -> InlineKeyboardMarkup:
+    label = "✅ Подтвердить выплату" if action == "paid" else "❌ Подтвердить отказ"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=label, callback_data=f"wdok:{action}:{withdrawal_id}")],
+            [InlineKeyboardButton(text="↩️ Назад", callback_data=f"wdcancel:{withdrawal_id}")],
+        ]
+    )
+
+
 @dp.callback_query(F.data.startswith("wd:"))
-async def on_withdraw_action(callback: CallbackQuery) -> None:
+async def on_withdraw_ask(callback: CallbackQuery) -> None:
     if callback.from_user.id != config.OWNER_TG_ID:
         await callback.answer("Только владелец", show_alert=True)
         return
@@ -231,11 +252,55 @@ async def on_withdraw_action(callback: CallbackQuery) -> None:
     except ValueError:
         await callback.answer("Ошибка", show_alert=True)
         return
-
-    status = "paid" if action == "paid" else "rejected"
     if action not in ("paid", "rejected"):
         await callback.answer("Неизвестное действие", show_alert=True)
         return
+
+    await callback.answer("Подтверди действие")
+    try:
+        await callback.message.edit_reply_markup(
+            reply_markup=withdraw_confirm_buttons(withdrawal_id, action)
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@dp.callback_query(F.data.startswith("wdcancel:"))
+async def on_withdraw_cancel(callback: CallbackQuery) -> None:
+    if callback.from_user.id != config.OWNER_TG_ID:
+        await callback.answer("Только владелец", show_alert=True)
+        return
+
+    try:
+        withdrawal_id = int(callback.data.split(":", 1)[1])
+    except ValueError:
+        await callback.answer("Ошибка", show_alert=True)
+        return
+
+    await callback.answer("Отменено")
+    try:
+        await callback.message.edit_reply_markup(reply_markup=withdraw_buttons(withdrawal_id))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@dp.callback_query(F.data.startswith("wdok:"))
+async def on_withdraw_confirm(callback: CallbackQuery) -> None:
+    if callback.from_user.id != config.OWNER_TG_ID:
+        await callback.answer("Только владелец", show_alert=True)
+        return
+
+    try:
+        _, action, raw_id = callback.data.split(":", 2)
+        withdrawal_id = int(raw_id)
+    except ValueError:
+        await callback.answer("Ошибка", show_alert=True)
+        return
+    if action not in ("paid", "rejected"):
+        await callback.answer("Неизвестное действие", show_alert=True)
+        return
+
+    status = "paid" if action == "paid" else "rejected"
     item = await withdrawals.set_status(withdrawal_id, status)
     if not item:
         await callback.answer("Заявка не найдена", show_alert=True)
@@ -244,7 +309,9 @@ async def on_withdraw_action(callback: CallbackQuery) -> None:
     await callback.answer("Готово")
     try:
         suffix = "выплачено" if status == "paid" else "отклонено"
-        await callback.message.edit_text(f"{callback.message.text}\n\nСтатус: {suffix}")
+        await callback.message.edit_text(
+            f"{callback.message.text}\n\nСтатус: {suffix}", reply_markup=None
+        )
     except Exception:  # noqa: BLE001
         pass
 

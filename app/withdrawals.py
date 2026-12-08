@@ -23,12 +23,19 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
         if cursor.rowcount != 1:
             raise ValueError(f"Нужно {total} DROSS с комиссией")
 
-        cursor = await db.execute(
-            "INSERT INTO withdrawals(user_id, stars, dross, fee, status) VALUES(?,?,?,?,'pending')",
-            (user_id, stars, total, fee),
-        )
-        withdrawal_id = cursor.lastrowid
-        await db.commit()
+        try:
+            cursor = await db.execute(
+                "INSERT INTO withdrawals(user_id, stars, dross, fee, status) VALUES(?,?,?,?,'pending')",
+                (user_id, stars, total, fee),
+            )
+            withdrawal_id = cursor.lastrowid
+            await db.commit()
+        except Exception:  # noqa: BLE001 - возвращаем DROSS, если заявка не создалась
+            await db.execute(
+                "UPDATE users SET balance=balance+? WHERE id=?", (total, user_id)
+            )
+            await db.commit()
+            raise
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
 
     return {
