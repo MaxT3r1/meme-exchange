@@ -29,7 +29,7 @@ async def cmd_start(message: Message) -> None:
     await message.answer(
         "💀 <b>МЕМ-БИРЖА</b>\n\n"
         "Мемы — это активы. Покупай, продавай, хайпуй и собирай редкие экземпляры.\n\n"
-        "Заходи каждый день за бонусом и держи стрик.",
+        "Валюта — <b>DROSS</b>. Заходи каждый день за бонусом и держи стрик.",
         reply_markup=main_keyboard(),
         parse_mode="HTML",
     )

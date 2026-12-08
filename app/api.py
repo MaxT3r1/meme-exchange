@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import date, timedelta
 from typing import Optional
 
@@ -81,6 +82,7 @@ def meme_payload(row: dict, owned: int = 0) -> dict:
         "change": round(change, 2),
         "owned": owned,
         "circulating": row["circulating"],
+        "market_cap": round(row["price"] * row.get("supply", 1000)),
     }
 
 
@@ -143,7 +145,60 @@ async def market(user: dict = Depends(current_user)) -> dict:
             "ORDER BY m.theme, m.base_price",
             (user["id"],),
         )
-    return {"memes": [meme_payload(dict(r), r["owned"]) for r in rows]}
+    return {
+        "memes": [meme_payload(dict(r), r["owned"]) for r in rows],
+        "market_cap": round(sum(r["price"] * r["supply"] for r in rows)),
+    }
+
+
+@app.get("/api/meme/{meme_id}")
+async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(current_user)) -> dict:
+    spans = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
+    seconds = spans.get(period, 24 * 3600)
+    now = int(time.time())
+
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (meme_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Мем не найден")
+        meme = dict(rows[0])
+
+        history = await db.execute_fetchall(
+            "SELECT ts, price FROM price_history WHERE meme_id=? AND ts>=? ORDER BY ts",
+            (meme_id, now - seconds),
+        )
+        holdings = await db.execute_fetchall(
+            "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
+        )
+
+    points = [{"t": row["ts"], "p": round(row["price"], 2)} for row in history]
+    if len(points) > 90:
+        step = len(points) / 90
+        sampled = [points[int(i * step)] for i in range(90)]
+        if sampled[-1] != points[-1]:
+            sampled.append(points[-1])
+        points = sampled
+
+    prev = meme["prev_price"] or meme["price"]
+    change = (meme["price"] - prev) / prev * 100 if prev else 0.0
+    owned = holdings[0]["amount"] if holdings else 0
+
+    return {
+        "id": meme["id"],
+        "title": meme["title"],
+        "emoji": meme["emoji"],
+        "theme": meme["theme"],
+        "rarity": meme["rarity"],
+        "price": round(meme["price"], 2),
+        "change": round(change, 2),
+        "supply": meme["supply"],
+        "circulating": meme["circulating"],
+        "market_cap": round(meme["price"] * meme["supply"]),
+        "owned": owned,
+        "value": round(owned * meme["price"], 2),
+        "history": points,
+        "period": period,
+    }
 
 
 @app.post("/api/buy")
@@ -159,7 +214,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
 
         cost = round(meme["price"] * data.amount)
         if cost > u["balance"]:
-            raise HTTPException(status_code=400, detail="Не хватает монет")
+            raise HTTPException(status_code=400, detail="Не хватает DROSS")
 
         new_price = min(meme["price"] * (1 + min(0.01 * data.amount, 0.15)), meme["base_price"] * 8)
 
@@ -238,7 +293,7 @@ async def hype(data: MemeIn, user: dict = Depends(current_user)) -> dict:
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
         u = dict(rows[0])
         if u["balance"] < cost:
-            raise HTTPException(status_code=400, detail="Не хватает монет на хайп")
+            raise HTTPException(status_code=400, detail="Не хватает DROSS на хайп")
 
         new_price = min(meme["price"] * 1.02, meme["base_price"] * 8)
         await db.execute("UPDATE users SET balance=balance-?, xp=xp+5 WHERE id=?", (cost, u["id"]))

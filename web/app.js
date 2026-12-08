@@ -20,6 +20,9 @@ const RARITY = { common: 'обычный', uncommon: 'редкий', rare: 'ле
 let me = null;
 let tab = 'market';
 let hypeCost = 10;
+let detailId = null;
+let period = '24h';
+let lastDetail = null;
 
 const fmt = (n) => Math.round(n).toLocaleString('ru-RU');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -50,15 +53,17 @@ async function loadMe() {
   document.getElementById('level').textContent = me.level;
 }
 
+/* ---------- market ---------- */
+
 function claimBlock() {
   if (!me || !me.can_claim) return '';
-  return `<button class="claim" onclick="doClaim()">🎁 Забрать ${fmt(me.claim_amount)} монет за вход</button>`;
+  return `<button class="claim" onclick="doClaim()">🎁 Забрать ${fmt(me.claim_amount)} DROSS за вход</button>`;
 }
 
 function memeCard(m) {
   const up = m.change >= 0;
   return `<div class="card r-${m.rarity}">
-    <div class="row">
+    <div class="row card-head" onclick="openMeme(${m.id})">
       <div class="emoji">${m.emoji}</div>
       <div class="grow">
         <div class="title">${esc(m.title)}</div>
@@ -80,16 +85,22 @@ function memeCard(m) {
   </div>`;
 }
 
-function marketHTML(memes) {
+function marketHTML(memes, marketCap) {
   return `${claimBlock()}
+    <div class="market-bar">
+      <span>Капитализация рынка</span>
+      <b>${fmt(marketCap)} DROSS</b>
+    </div>
     <div class="section-title">Рынок <span>цены двигаются сами</span></div>
     <div class="cards">${memes.map(memeCard).join('')}</div>`;
 }
 
+/* ---------- portfolio / top / style ---------- */
+
 function portfolioHTML(d) {
   const items = d.items.length
     ? d.items.map((it) => `<div class="card">
-        <div class="row">
+        <div class="row card-head" onclick="openMeme(${it.id})">
           <div class="emoji">${it.emoji}</div>
           <div class="grow">
             <div class="title">${esc(it.title)}</div>
@@ -141,10 +152,149 @@ function styleHTML(d) {
     <div class="note">${esc(d.note)}</div>`;
 }
 
+/* ---------- meme detail ---------- */
+
+function detailHTML(d) {
+  const up = d.change >= 0;
+  const hist = d.history || [];
+  const growth = hist.length > 1 ? ((hist[hist.length - 1].p - hist[0].p) / hist[0].p) * 100 : 0;
+  const growthUp = growth >= 0;
+
+  return `<button class="back" onclick="closeMeme()">← Назад к рынку</button>
+
+    <div class="detail-head">
+      <div class="emoji big">${d.emoji}</div>
+      <div class="grow">
+        <div class="detail-title">${esc(d.title)}</div>
+        <div class="sub">${THEMES[d.theme] || d.theme} · ${RARITY[d.rarity] || d.rarity}</div>
+      </div>
+    </div>
+
+    <div class="detail-price">
+      <div class="price big">${fmt(d.price)} <span class="unit">DROSS</span></div>
+      <div class="change ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(d.change).toFixed(1)}%</div>
+    </div>
+    <div class="growth">за период: <span class="${growthUp ? 'up' : 'down'}">${growthUp ? '+' : ''}${growth.toFixed(1)}%</span></div>
+
+    <div class="chart-tabs">
+      <button class="${period === '1h' ? 'active' : ''}" onclick="setPeriod('1h')">1ч</button>
+      <button class="${period === '6h' ? 'active' : ''}" onclick="setPeriod('6h')">6ч</button>
+      <button class="${period === '24h' ? 'active' : ''}" onclick="setPeriod('24h')">24ч</button>
+    </div>
+    <canvas id="chart" class="chart"></canvas>
+
+    <div class="summary">
+      <div><span>Капитализация</span><b>${fmt(d.market_cap)}</b></div>
+      <div><span>Всего DROSS</span><b>${fmt(d.supply)}</b></div>
+      <div><span>В обороте</span><b>${fmt(d.circulating)}</b></div>
+      <div><span>У тебя</span><b>${d.owned} шт</b></div>
+    </div>
+
+    <div class="actions wide">
+      <button class="btn buy" onclick="doBuy(${d.id})">Купить</button>
+      <button class="btn sell" onclick="doSell(${d.id})">Продать</button>
+      <button class="btn hype" onclick="doHype(${d.id})">🔥 Хайп · ${hypeCost}</button>
+    </div>`;
+}
+
+function drawChart() {
+  const canvas = document.getElementById('chart');
+  if (!canvas || !lastDetail) return;
+  const pts = lastDetail.history || [];
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 320;
+  const h = canvas.clientHeight || 200;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  if (pts.length < 2) {
+    ctx.fillStyle = '#6f8f6f';
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Мало данных — график появится позже', w / 2, h / 2);
+    return;
+  }
+
+  const prices = pts.map((p) => p.p);
+  let min = Math.min(...prices);
+  let max = Math.max(...prices);
+  if (max === min) { max += 1; min -= 1; }
+  const pad = (max - min) * 0.15;
+  min -= pad; max += pad;
+
+  const x = (i) => 8 + (i / (pts.length - 1)) * (w - 16);
+  const y = (v) => h - 10 - ((v - min) / (max - min)) * (h - 20);
+
+  ctx.strokeStyle = '#1e2d1e';
+  ctx.lineWidth = 1;
+  for (let g = 0; g < 4; g++) {
+    const yy = 10 + (g * (h - 20)) / 3;
+    ctx.beginPath();
+    ctx.moveTo(8, yy);
+    ctx.lineTo(w - 8, yy);
+    ctx.stroke();
+  }
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(107,255,107,.28)');
+  grad.addColorStop(1, 'rgba(107,255,107,0)');
+  ctx.beginPath();
+  ctx.moveTo(x(0), y(prices[0]));
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(x(i), y(prices[i]));
+  ctx.lineTo(x(pts.length - 1), h - 10);
+  ctx.lineTo(x(0), h - 10);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(x(0), y(prices[0]));
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(x(i), y(prices[i]));
+  ctx.strokeStyle = '#6bff6b';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const lx = x(pts.length - 1);
+  const ly = y(prices[prices.length - 1]);
+  ctx.beginPath();
+  ctx.arc(lx, ly, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#6bff6b';
+  ctx.fill();
+}
+
+/* ---------- navigation ---------- */
+
+function openMeme(id) {
+  detailId = id;
+  period = '24h';
+  render().catch((e) => toast(e.message, true));
+  window.scrollTo(0, 0);
+}
+
+function closeMeme() {
+  detailId = null;
+  render().catch((e) => toast(e.message, true));
+}
+
+function setPeriod(p) {
+  period = p;
+  render().catch((e) => toast(e.message, true));
+}
+
 async function render() {
+  if (detailId !== null) {
+    lastDetail = await api(`/meme/${detailId}?period=${period}`);
+    view.innerHTML = detailHTML(lastDetail);
+    requestAnimationFrame(drawChart);
+    return;
+  }
   if (tab === 'market') {
     const d = await api('/market');
-    view.innerHTML = marketHTML(d.memes);
+    view.innerHTML = marketHTML(d.memes, d.market_cap);
   } else if (tab === 'portfolio') {
     view.innerHTML = portfolioHTML(await api('/portfolio'));
   } else if (tab === 'top') {
@@ -154,10 +304,12 @@ async function render() {
   }
 }
 
+/* ---------- actions ---------- */
+
 async function doClaim() {
   try {
     const r = await api('/claim', { method: 'POST' });
-    toast(`+${fmt(r.amount)} монет · стрик ${r.streak}`);
+    toast(`+${fmt(r.amount)} DROSS · стрик ${r.streak}`);
     await loadMe();
     await render();
   } catch (e) { toast(e.message, true); }
@@ -166,7 +318,7 @@ async function doClaim() {
 async function doBuy(id) {
   try {
     const r = await api('/buy', { method: 'POST', body: JSON.stringify({ meme_id: id, amount: 1 }) });
-    toast(`Куплено за ${fmt(r.cost)}`);
+    toast(`Куплено за ${fmt(r.cost)} DROSS`);
     await loadMe();
     await render();
   } catch (e) { toast(e.message, true); }
@@ -175,7 +327,7 @@ async function doBuy(id) {
 async function doSell(id) {
   try {
     const r = await api('/sell', { method: 'POST', body: JSON.stringify({ meme_id: id, amount: 1 }) });
-    toast(`Продано за ${fmt(r.revenue)}`);
+    toast(`Продано за ${fmt(r.revenue)} DROSS`);
     await loadMe();
     await render();
   } catch (e) { toast(e.message, true); }
@@ -198,6 +350,7 @@ async function doCosmetic(code) {
 
 document.querySelectorAll('.tabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
+    detailId = null;
     tab = btn.dataset.tab;
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b === btn));
     render().catch((e) => toast(e.message, true));
@@ -212,7 +365,7 @@ document.querySelectorAll('.tabs button').forEach((btn) => {
     view.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
   setInterval(async () => {
-    if (tab !== 'market') return;
+    if (detailId === null && tab !== 'market') return;
     try { await loadMe(); await render(); } catch (e) { /* тихо */ }
   }, 8000);
 })();
