@@ -21,6 +21,7 @@ DAILY_STEP = int(os.getenv("DAILY_STEP", "60"))
 DAILY_MAX = int(os.getenv("DAILY_MAX", "1500"))
 HYPE_COST = int(os.getenv("HYPE_COST", "10"))
 TICK_SECONDS = int(os.getenv("TICK_SECONDS", "30"))
+PRICE_REVERT = float(os.getenv("PRICE_REVERT", "0.004"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
