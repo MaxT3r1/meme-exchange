@@ -35,7 +35,10 @@ CLICK_MAX_PER_DAY = int(os.getenv("CLICK_MAX_PER_DAY", "10000"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
-OWNER_TG_ID = int(os.getenv("OWNER_TG_ID", "7904089307"))
+_owner_tg_id = os.getenv("OWNER_TG_ID", "").strip()
+if not _owner_tg_id:
+    raise RuntimeError("OWNER_TG_ID не задан в окружении")
+OWNER_TG_ID = int(_owner_tg_id)
 SEED_MEMES = os.getenv("SEED_MEMES", "0") == "1"
 DROSS_PER_STAR = int(os.getenv("DROSS_PER_STAR", "100"))
 WITHDRAW_RATE = int(os.getenv("WITHDRAW_RATE", "150"))
