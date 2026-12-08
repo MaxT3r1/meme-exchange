@@ -43,14 +43,12 @@ async def finalize_draft(draft_id: int) -> int | None:
             return draft["meme_id"]
 
         deposit = int(draft.get("deposit") or 0)
-        supply = config.CREATE_SUPPLY
+        if deposit <= 0:
+            deposit = config.CREATE_MIN_CAP
 
-        if deposit > 0:
-            price = max(deposit / supply, config.MIN_PRICE)
-            coins = min(supply, int(deposit / price))
-        else:
-            price = 1.0
-            coins = int(supply * config.CREATOR_SHARE)
+        supply = config.CREATE_SUPPLY
+        price = max(deposit / supply, config.MIN_PRICE)
+        coins = min(supply, int(deposit / price))
 
         base_price = max(price, config.MIN_PRICE)
         slug = f"user-{draft_id}"

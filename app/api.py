@@ -357,17 +357,18 @@ async def click(user: dict = Depends(current_user)) -> dict:
         await clicker.reset_daily(db, row)
         row = await clicker.ensure(db, user["id"])
 
-        remaining = max(0.0, config.CLICK_DAILY_MAX - float(row.get("earned_today") or 0))
+        remaining = max(0, config.CLICK_MAX_PER_DAY - int(row.get("clicks_today") or 0))
         if remaining <= 0:
             raise HTTPException(status_code=429, detail="Дневной лимит кликов исчерпан")
 
-        reward = min(round(int(row["power"]) * config.CLICK_REWARD, 6), remaining)
+        reward = round(int(row["power"]) * config.CLICK_REWARD, 6)
         await db.execute(
             "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
             (reward, user["id"]),
         )
         await db.execute(
-            "UPDATE clickers SET earned_today=ROUND(earned_today+?, 6) WHERE user_id=?",
+            "UPDATE clickers SET earned_today=ROUND(earned_today+?, 6), clicks_today=clicks_today+1"
+            " WHERE user_id=?",
             (reward, user["id"]),
         )
         await db.commit()
@@ -377,7 +378,7 @@ async def click(user: dict = Depends(current_user)) -> dict:
         "ok": True,
         "reward": reward,
         "balance": rows[0]["balance"],
-        "remaining_today": round(remaining - reward, 6),
+        "remaining_today": remaining - 1,
     }
 
 
@@ -745,26 +746,17 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
 async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     ticker, title, emoji, description = parse_draft(data)
     icon_data = prepare_icon(data.icon)
-    deposit = int(data.deposit or 0)
-    if deposit < 100:
-        raise HTTPException(status_code=400, detail="Минимум 100 DROSS депозита")
-
-    cost = 0 if user["tg_id"] == config.OWNER_TG_ID else deposit
+    deposit = config.CREATE_MIN_CAP
+    cost = 0
 
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
-        u = dict(rows[0])
-        if u["balance"] < cost:
-            raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
 
         existing = await db.execute_fetchall(
             "SELECT id FROM currency_drafts WHERE user_id=? AND status='pending'", (user["id"],)
         )
         if existing:
             raise HTTPException(status_code=400, detail="У тебя уже есть незавершённое создание")
-
-        if cost:
-            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, u["id"]))
 
         cursor = await db.execute(
             "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description, deposit)"
@@ -776,10 +768,6 @@ async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user
 
     meme_id = await currency.finalize_draft(draft_id)
     if not meme_id:
-        if cost:
-            async with get_db() as db:
-                await db.execute("UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (cost, user["id"]))
-                await db.commit()
         raise HTTPException(status_code=500, detail="Не удалось создать валюту")
 
     price = max(deposit / config.CREATE_SUPPLY, config.MIN_PRICE)

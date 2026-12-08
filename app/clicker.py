@@ -27,11 +27,11 @@ def check_click_rate(user_id: int) -> float:
 
 
 def power_cost(level: int) -> float:
-    return round(level * 0.1, 2)
+    return round(level * 0.01, 2)
 
 
 def auto_cost(level: int) -> int:
-    return 10 * (level + 1)
+    return level + 1
 
 
 def today() -> str:
@@ -45,9 +45,9 @@ async def ensure(db, user_id: int) -> dict:
 
     now = int(time.time())
     await db.execute(
-        "INSERT INTO clickers(user_id, power, auto, last_tick, earned_today, day)"
-        " VALUES(?,?,?,?,?,?)",
-        (user_id, 1, 0, now, 0, today()),
+        "INSERT INTO clickers(user_id, power, auto, last_tick, earned_today, clicks_today, day)"
+        " VALUES(?,?,?,?,?,?,?)",
+        (user_id, 1, 0, now, 0, 0, today()),
     )
     await db.commit()
     return {
@@ -56,6 +56,7 @@ async def ensure(db, user_id: int) -> dict:
         "auto": 0,
         "last_tick": now,
         "earned_today": 0,
+        "clicks_today": 0,
         "day": today(),
     }
 
@@ -65,9 +66,10 @@ async def reset_daily(db, row: dict) -> None:
     if row.get("day") == current:
         return
     row["earned_today"] = 0
+    row["clicks_today"] = 0
     row["day"] = current
     await db.execute(
-        "UPDATE clickers SET earned_today=0, day=? WHERE user_id=?",
+        "UPDATE clickers SET earned_today=0, clicks_today=0, day=? WHERE user_id=?",
         (current, row["user_id"]),
     )
     await db.commit()
@@ -95,7 +97,7 @@ async def accrue(db, row: dict) -> None:
 def state(row: dict, balance: float) -> dict:
     power = int(row.get("power") or 1)
     auto = int(row.get("auto") or 0)
-    earned = float(row.get("earned_today") or 0)
+    clicks = int(row.get("clicks_today") or 0)
     return {
         "power": power,
         "auto": auto,
@@ -105,8 +107,8 @@ def state(row: dict, balance: float) -> dict:
         "auto_cost": auto_cost(auto),
         "max_power": config.CLICK_MAX_POWER,
         "max_auto": config.CLICK_MAX_AUTO,
-        "daily_max": config.CLICK_DAILY_MAX,
-        "earned_today": round(earned, 6),
-        "remaining_today": round(max(0.0, config.CLICK_DAILY_MAX - earned), 6),
+        "daily_max": config.CLICK_MAX_PER_DAY,
+        "clicks_today": clicks,
+        "remaining_today": max(0, config.CLICK_MAX_PER_DAY - clicks),
         "balance": balance,
     }

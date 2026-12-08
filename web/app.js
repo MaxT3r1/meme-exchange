@@ -284,7 +284,7 @@ function clickerHTML(d) {
         </div>
       </div>
     </div>
-    <div class="note" id="click-remaining">Осталось сегодня: ${fmt(d.remaining_today)} из ${fmt(d.daily_max)} DROSS</div>
+    <div class="note" id="click-remaining">Осталось сегодня: ${fmt(d.remaining_today)} из ${fmt(d.daily_max)} кликов</div>
     <div class="note">Автокликер капает до 8 часов отсутствия. Улучшения покупаются за DROSS.</div>`;
 }
 
@@ -307,7 +307,7 @@ async function doClick(event) {
     const remainingEl = document.getElementById('click-remaining');
     if (earnedEl) earnedEl.textContent = fmt(clickEarned);
     if (countEl) countEl.textContent = clickCount;
-    if (remainingEl) remainingEl.textContent = `Осталось сегодня: ${fmt(r.remaining_today)} из ${fmt(clickerState ? clickerState.daily_max : 5000)} DROSS`;
+    if (remainingEl) remainingEl.textContent = `Осталось сегодня: ${fmt(r.remaining_today)} из ${fmt(clickerState ? clickerState.daily_max : 10000)} кликов`;
 
     if (me) me.balance = r.balance;
     document.getElementById('balance').textContent = unlimited ? '∞' : fmt(r.balance);
@@ -546,7 +546,7 @@ function onIconSelected(input) {
 }
 
 function createHTML() {
-  return `<div class="section-title">Своя валюта <span>депозит → цена</span></div>
+  return `<div class="section-title">Своя валюта <span>бесплатно</span></div>
     <div class="form">
       <label>Тикер (3–6, латиница или цифры)
         <input id="f-ticker" maxlength="6" placeholder="KEK" autocapitalize="characters" autocomplete="off">
@@ -561,30 +561,11 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <label>Депозит DROSS (мин. 100)
-        <input id="f-deposit" type="number" min="100" step="100" value="1000" oninput="updateCreatePreview()">
-      </label>
-      <div class="trade-total"><span>Цена за монету</span><b id="create-price">—</b></div>
-      <div class="sub" id="create-hint"></div>
-      <button class="claim" id="create-btn" onclick="submitCurrencyDross()">Создать</button>
+      <div class="trade-total"><span>Стартовая капитализация</span><b>20 000 DROSS</b></div>
+      <div class="sub">Цена 0.002 DROSS · тираж 10 000 000 · создание бесплатно</div>
+      <button class="claim" id="create-btn" onclick="submitCurrencyDross()">Создать бесплатно</button>
     </div>
-    <div class="note">Тираж 10 000 000 монет. Депозит превращается в твои монеты: цена = депозит ÷ тираж.</div>`;
-}
-
-function updateCreatePreview() {
-  const input = document.getElementById('f-deposit');
-  const priceEl = document.getElementById('create-price');
-  const hint = document.getElementById('create-hint');
-  const btn = document.getElementById('create-btn');
-  if (!input || !priceEl || !hint || !btn) return;
-
-  const deposit = Math.max(0, parseInt(input.value, 10) || 0);
-  const price = Math.max(deposit / 10000000, 0.00001);
-  const coins = Math.min(10000000, Math.floor(deposit / price));
-
-  priceEl.textContent = `${fmt(price)} DROSS`;
-  hint.textContent = `Монет тебе: ${fmt(coins)} · капитализация: ${fmt(price * coins)} DROSS`;
-  btn.textContent = ownerFree ? 'Создать бесплатно (депозит не спишется)' : `Создать за ${fmt(deposit)} DROSS`;
+    <div class="note">20 000 DROSS капитала начисляются без вноса, монеты достаются тебе.</div>`;
 }
 
 function readCurrencyForm() {
@@ -592,12 +573,10 @@ function readCurrencyForm() {
   const title = document.getElementById('f-title').value.trim();
   const emoji = '🪙';
   const description = document.getElementById('f-desc').value.trim();
-  const deposit = parseInt(document.getElementById('f-deposit').value, 10) || 0;
 
   if (!/^[A-Z0-9]{3,6}$/.test(ticker)) { toast('Тикер: 3–6 латиницей или цифрами', true); return null; }
   if (title.length < 2) { toast('Название минимум 2 символа', true); return null; }
-  if (deposit < 100) { toast('Минимум 100 DROSS депозита', true); return null; }
-  return { ticker, title, emoji, description, deposit, icon: createIconData };
+  return { ticker, title, emoji, description, icon: createIconData };
 }
 
 async function submitCurrency() {
@@ -693,7 +672,6 @@ async function render() {
   } else if (tab === 'create') {
     createIconData = '';
     view.innerHTML = createHTML();
-    updateCreatePreview();
   } else if (tab === 'clicker') {
     clickerState = await api('/clicker');
     view.innerHTML = clickerHTML(clickerState);
