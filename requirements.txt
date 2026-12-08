@@ -1,6 +1,8 @@
-aiogram
-fastapi
-uvicorn[standard]
-aiosqlite
-python-dotenv
-pillow
+aiogram==3.34.0
+aiohttp==3.14.5
+aiosqlite==0.22.1
+fastapi==0.165.2
+pillow==13.0.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+uvicorn[standard]==0.56.0

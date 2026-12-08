@@ -39,7 +39,7 @@ async def finalize_draft(draft_id: int) -> int | None:
 
         if draft["status"] == "paid" and draft["meme_id"]:
             return draft["meme_id"]
-        if draft["status"] != "pending":
+        if draft["status"] not in ("pending", "cancelled"):
             return draft["meme_id"]
 
         deposit = int(draft.get("deposit") or 0)

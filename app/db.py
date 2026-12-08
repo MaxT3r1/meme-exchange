@@ -119,6 +119,14 @@ CREATE TABLE IF NOT EXISTS transfers (
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS star_payments (
+    charge_id   TEXT PRIMARY KEY,
+    tg_id       INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    amount      INTEGER NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS clickers (
     user_id     INTEGER PRIMARY KEY,
     power       INTEGER NOT NULL DEFAULT 1,
@@ -187,8 +195,9 @@ def _decode(value):
 
 
 class _Cursor:
-    def __init__(self, lastrowid: int = 0):
+    def __init__(self, lastrowid: int = 0, rowcount: int = 0):
         self.lastrowid = lastrowid
+        self.rowcount = rowcount
 
 
 class TursoDB:
@@ -226,7 +235,11 @@ class TursoDB:
     async def execute(self, sql: str, params=()) -> _Cursor:
         result = await self._post(sql, params)
         last = result.get("last_insert_rowid")
-        return _Cursor(int(last) if last is not None else 0)
+        affected = result.get("affected_row_count")
+        return _Cursor(
+            int(last) if last is not None else 0,
+            int(affected) if affected is not None else 0,
+        )
 
     async def execute_fetchall(self, sql: str, params=()) -> list[dict]:
         result = await self._post(sql, params)

@@ -237,10 +237,13 @@ async def claim(user: dict = Depends(current_user)) -> dict:
 
         streak = u["streak"] + 1 if last == today - timedelta(days=1) else 1
         amount = min(config.DAILY_BASE + (streak - 1) * config.DAILY_STEP, config.DAILY_MAX)
-        await db.execute(
-            "UPDATE users SET balance=balance+?, streak=?, last_claim=? WHERE id=?",
-            (amount, streak, today.isoformat(), u["id"]),
+        cursor = await db.execute(
+            "UPDATE users SET balance=balance+?, streak=?, last_claim=?"
+            " WHERE id=? AND (last_claim IS NULL OR last_claim<>?)",
+            (amount, streak, today.isoformat(), u["id"], today.isoformat()),
         )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=400, detail="Сегодня уже получено")
         await db.commit()
     return {"ok": True, "amount": amount, "streak": streak}
 
@@ -390,13 +393,15 @@ async def click(user: dict = Depends(current_user)) -> dict:
             raise HTTPException(status_code=429, detail="Дневной лимит кликов исчерпан")
 
         reward = round(int(row["power"]) * config.CLICK_REWARD, 6)
+        cursor = await db.execute(
+            "UPDATE clickers SET earned_today=ROUND(earned_today+?, 6), clicks_today=clicks_today+1"
+            " WHERE user_id=? AND clicks_today<?",
+            (reward, user["id"], config.CLICK_MAX_PER_DAY),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=429, detail="Дневной лимит кликов исчерпан")
         await db.execute(
             "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
-            (reward, user["id"]),
-        )
-        await db.execute(
-            "UPDATE clickers SET earned_today=ROUND(earned_today+?, 6), clicks_today=clicks_today+1"
-            " WHERE user_id=?",
             (reward, user["id"]),
         )
         await db.commit()
@@ -429,16 +434,42 @@ async def clicker_upgrade(data: UpgradeIn, user: dict = Depends(current_user)) -
             cost = clicker.power_cost(int(row["power"]))
             if balance < cost:
                 raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
-            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, user["id"]))
-            await db.execute("UPDATE clickers SET power=power+1 WHERE user_id=?", (user["id"],))
+            cursor = await db.execute(
+                "UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=? AND balance>=?",
+                (cost, user["id"], cost),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
+            cursor = await db.execute(
+                "UPDATE clickers SET power=power+1 WHERE user_id=? AND power<?",
+                (user["id"], config.CLICK_MAX_POWER),
+            )
+            if cursor.rowcount != 1:
+                await db.execute(
+                    "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (cost, user["id"])
+                )
+                raise HTTPException(status_code=400, detail="Максимальный уровень")
         elif data.kind == "auto":
             if int(row["auto"]) >= config.CLICK_MAX_AUTO:
                 raise HTTPException(status_code=400, detail="Максимальный уровень")
             cost = clicker.auto_cost(int(row["auto"]))
             if balance < cost:
                 raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
-            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, user["id"]))
-            await db.execute("UPDATE clickers SET auto=auto+1 WHERE user_id=?", (user["id"],))
+            cursor = await db.execute(
+                "UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=? AND balance>=?",
+                (cost, user["id"], cost),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
+            cursor = await db.execute(
+                "UPDATE clickers SET auto=auto+1 WHERE user_id=? AND auto<?",
+                (user["id"], config.CLICK_MAX_AUTO),
+            )
+            if cursor.rowcount != 1:
+                await db.execute(
+                    "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (cost, user["id"])
+                )
+                raise HTTPException(status_code=400, detail="Максимальный уровень")
         else:
             raise HTTPException(status_code=400, detail="Неизвестное улучшение")
 
@@ -477,25 +508,33 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         u = dict(rows[0])
         unlimited = user["tg_id"] == config.OWNER_TG_ID
 
-        cost = round(meme["price"] * data.amount, 6)
-        if not unlimited and cost > u["balance"]:
-            raise HTTPException(status_code=400, detail="Не хватает DROSS")
+        if meme["circulating"] + data.amount > meme["supply"]:
+            raise HTTPException(status_code=400, detail="Тираж закончился")
 
+        old_price = meme["price"]
+        impact = min(0.01 * data.amount, 0.15)
         new_price = min(
-            meme["price"] * (1 + min(0.01 * data.amount, 0.15)),
+            old_price * (1 + impact),
             meme["base_price"] * config.MAX_PRICE_MULT,
         )
+        fill = (old_price + new_price) / 2
+        cost = round(fill * data.amount, 6)
 
         if unlimited:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
         else:
-            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6), xp=xp+? WHERE id=?", (cost, data.amount * 10, u["id"]))
+            cursor = await db.execute(
+                "UPDATE users SET balance=ROUND(balance-?, 6), xp=xp+? WHERE id=? AND balance>=?",
+                (cost, data.amount * 10, u["id"], cost),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=400, detail="Не хватает DROSS")
         await db.execute(
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
             "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
             "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)/(holdings.amount+excluded.amount), "
             "amount=holdings.amount+excluded.amount",
-            (u["id"], meme["id"], data.amount, meme["price"]),
+            (u["id"], meme["id"], data.amount, fill),
         )
         await db.execute(
             "UPDATE memes SET price=?, circulating=circulating+? WHERE id=?",
@@ -507,15 +546,16 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         )
         await db.execute(
             "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
-            (u["id"], meme["id"], "buy", data.amount, meme["price"]),
+            (u["id"], meme["id"], "buy", data.amount, fill),
         )
         await db.commit()
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (u["id"],))
 
     _invalidate_candles(meme["id"])
     return {
         "ok": True,
         "cost": cost,
-        "balance": u["balance"] if unlimited else u["balance"] - cost,
+        "balance": rows[0]["balance"],
         "price": round(new_price, 6),
     }
 
@@ -537,21 +577,27 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if holding["amount"] < data.amount:
             raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
-        gross = meme["price"] * data.amount
+        old_price = meme["price"]
+        impact = min(0.01 * data.amount, 0.15)
+        new_price = max(old_price * (1 - impact), config.MIN_PRICE)
+        fill = (old_price + new_price) / 2
+        gross = fill * data.amount
         fee = round(gross * config.SELL_FEE, 6)
         revenue = round(gross - fee, 6)
         left = holding["amount"] - data.amount
-        new_price = max(
-            meme["price"] * (1 - min(0.01 * data.amount, 0.15)),
-            config.MIN_PRICE,
-        )
 
         if left == 0:
-            await db.execute("DELETE FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme["id"]))
-        else:
-            await db.execute(
-                "UPDATE holdings SET amount=? WHERE user_id=? AND meme_id=?", (left, user["id"], meme["id"])
+            cursor = await db.execute(
+                "DELETE FROM holdings WHERE user_id=? AND meme_id=? AND amount=?",
+                (user["id"], meme["id"], data.amount),
             )
+        else:
+            cursor = await db.execute(
+                "UPDATE holdings SET amount=amount-? WHERE user_id=? AND meme_id=? AND amount>=?",
+                (data.amount, user["id"], meme["id"], data.amount),
+            )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
         await db.execute("UPDATE users SET balance=ROUND(balance+?, 6), xp=xp+? WHERE id=?", (revenue, data.amount * 5, user["id"]))
         if fee > 0:
@@ -573,7 +619,7 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         )
         await db.execute(
             "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
-            (user["id"], meme["id"], "sell", data.amount, meme["price"]),
+            (user["id"], meme["id"], "sell", data.amount, fill),
         )
         await db.commit()
 
@@ -605,10 +651,12 @@ async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
         if unlimited:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 5, u["id"]))
         else:
-            await db.execute(
-                "UPDATE users SET balance=ROUND(balance-?, 6), xp=xp+? WHERE id=?",
-                (cost, data.amount * 5, u["id"]),
+            cursor = await db.execute(
+                "UPDATE users SET balance=ROUND(balance-?, 6), xp=xp+? WHERE id=? AND balance>=?",
+                (cost, data.amount * 5, u["id"], cost),
             )
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=400, detail="Не хватает DROSS на хайп")
         await db.execute("UPDATE memes SET hype=hype+? WHERE id=?", (data.amount, meme["id"]))
         await db.commit()
 
@@ -717,25 +765,22 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
 
     async with get_db() as db:
         recipient = await find_recipient(db, data.to, user["id"])
-        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
-        sender = dict(rows[0])
-        if sender["balance"] < amount:
-            raise HTTPException(status_code=400, detail="Недостаточно DROSS")
-
-        await db.execute(
-            "UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?",
-            (amount, sender["id"]),
+        cursor = await db.execute(
+            "UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=? AND balance>=?",
+            (amount, user["id"], amount),
         )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=400, detail="Недостаточно DROSS")
         await db.execute(
             "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
             (amount, recipient["id"]),
         )
         await db.execute(
             "INSERT INTO transfers(from_user, to_user, kind, amount) VALUES(?,?,?,?)",
-            (sender["id"], recipient["id"], "dross", amount),
+            (user["id"], recipient["id"], "dross", amount),
         )
         await db.commit()
-        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (sender["id"],))
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
 
     return {
         "ok": True,
@@ -762,14 +807,17 @@ async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(curren
 
         left = holdings[0]["amount"] - data.amount
         if left == 0:
-            await db.execute(
-                "DELETE FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], data.meme_id)
+            cursor = await db.execute(
+                "DELETE FROM holdings WHERE user_id=? AND meme_id=? AND amount=?",
+                (user["id"], data.meme_id, data.amount),
             )
         else:
-            await db.execute(
-                "UPDATE holdings SET amount=? WHERE user_id=? AND meme_id=?",
-                (left, user["id"], data.meme_id),
+            cursor = await db.execute(
+                "UPDATE holdings SET amount=amount-? WHERE user_id=? AND meme_id=? AND amount>=?",
+                (data.amount, user["id"], data.meme_id, data.amount),
             )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=400, detail="Недостаточно монет")
 
         await db.execute(
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "

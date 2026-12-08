@@ -16,27 +16,27 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
     total = base + fee
 
     async with get_db() as db:
-        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user_id,))
-        if not rows:
-            raise ValueError("Пользователь не найден")
-        user = dict(rows[0])
-        if user["balance"] < total:
+        cursor = await db.execute(
+            "UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
+            (total, user_id, total),
+        )
+        if cursor.rowcount != 1:
             raise ValueError(f"Нужно {total} DROSS с комиссией")
 
-        await db.execute("UPDATE users SET balance=balance-? WHERE id=?", (total, user_id))
         cursor = await db.execute(
             "INSERT INTO withdrawals(user_id, stars, dross, fee, status) VALUES(?,?,?,?,'pending')",
             (user_id, stars, total, fee),
         )
         withdrawal_id = cursor.lastrowid
         await db.commit()
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
 
     return {
         "id": withdrawal_id,
         "stars": stars,
         "dross": total,
         "fee": fee,
-        "balance": user["balance"] - total,
+        "balance": rows[0]["balance"],
     }
 
 
@@ -59,7 +59,12 @@ async def set_status(withdrawal_id: int, status: str) -> dict | None:
         if item["status"] != "pending":
             return item
 
-        await db.execute("UPDATE withdrawals SET status=? WHERE id=?", (status, withdrawal_id))
+        cursor = await db.execute(
+            "UPDATE withdrawals SET status=? WHERE id=? AND status='pending'",
+            (status, withdrawal_id),
+        )
+        if cursor.rowcount != 1:
+            return item
         if status == "rejected":
             await db.execute(
                 "UPDATE users SET balance=balance+? WHERE id=?", (item["dross"], item["user_id"])

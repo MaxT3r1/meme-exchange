@@ -13,7 +13,7 @@ TURSO_URL = os.getenv("TURSO_URL", "").strip()
 TURSO_TOKEN = os.getenv("TURSO_TOKEN", "").strip()
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
-DEV_MODE = os.getenv("DEV_MODE", "1") == "1"
+DEV_MODE = os.getenv("DEV_MODE", "0") == "1"
 
 START_BALANCE = int(os.getenv("START_BALANCE", "1000"))
 DAILY_BASE = int(os.getenv("DAILY_BASE", "100"))

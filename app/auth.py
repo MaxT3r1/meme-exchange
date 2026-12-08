@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 from urllib.parse import parse_qsl
 
 from . import config
@@ -27,6 +28,13 @@ def validate_init_data(init_data: str) -> dict | None:
     calculated = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
 
     if not hmac.compare_digest(calculated, received_hash):
+        return None
+
+    try:
+        auth_date = int(pairs.get("auth_date", "0"))
+    except ValueError:
+        return None
+    if auth_date <= 0 or time.time() - auth_date > 86400:
         return None
 
     raw_user = pairs.get("user")

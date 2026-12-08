@@ -10,6 +10,12 @@ _click_times: dict[int, list[float]] = {}
 def check_click_rate(user_id: int) -> float:
     """Возвращает секунды ожидания, если клики слишком частые, иначе 0."""
     now = time.time()
+
+    if len(_click_times) > 5000:
+        cutoff = now - 60.0
+        for uid in [u for u, stamps in _click_times.items() if not stamps or stamps[-1] < cutoff]:
+            _click_times.pop(uid, None)
+
     times = [stamp for stamp in _click_times.get(user_id, []) if now - stamp < 60.0]
 
     if len(times) >= config.CLICK_MAX_PER_MINUTE:

@@ -21,6 +21,7 @@ from aiogram.types import (
 
 from . import config, withdrawals
 from .currency import credit_dross, finalize_draft
+from .db import get_db
 
 dp = Dispatcher(storage=MemoryStorage())
 
@@ -31,6 +32,40 @@ MIN_TOPUP = 1000
 
 class BuyDross(StatesGroup):
     waiting_amount = State()
+
+
+async def draft_info(draft_id: int) -> dict | None:
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM currency_drafts WHERE id=?", (draft_id,))
+        if not rows:
+            return None
+        draft = dict(rows[0])
+        users = await db.execute_fetchall("SELECT tg_id FROM users WHERE id=?", (draft["user_id"],))
+    draft["tg_id"] = users[0]["tg_id"] if users else None
+    return draft
+
+
+async def remember_payment(charge_id: str, tg_id: int, kind: str, amount: int) -> bool:
+    """Возвращает False, если этот платёж уже был обработан."""
+    async with get_db() as db:
+        try:
+            await db.execute(
+                "INSERT INTO star_payments(charge_id, tg_id, kind, amount) VALUES(?,?,?,?)",
+                (charge_id, tg_id, kind, amount),
+            )
+        except Exception as exc:  # noqa: BLE001
+            text = str(exc).lower()
+            if "unique" in text or "constraint" in text:
+                return False
+            raise
+        await db.commit()
+    return True
+
+
+async def forget_payment(charge_id: str) -> None:
+    async with get_db() as db:
+        await db.execute("DELETE FROM star_payments WHERE charge_id=?", (charge_id,))
+        await db.commit()
 
 
 def main_keyboard() -> InlineKeyboardMarkup:
@@ -61,10 +96,10 @@ async def send_topup_invoice(bot: Bot, chat_id: int, dross: int) -> bool:
             prices=[LabeledPrice(label=f"{dross} DROSS", amount=stars)],
         )
         return True
-    except Exception:  # noqa: BLE001 - Telegram может отклонить слишком большую сумму
+    except Exception:  # noqa: BLE001 - Telegram может отклонить счёт
         await bot.send_message(
             chat_id,
-            "Не удалось выставить счёт: сумма слишком большая для Telegram. Попробуй меньше.",
+            "Не удалось выставить счёт. Попробуй позже или другую сумму.",
         )
         return False
 
@@ -198,6 +233,9 @@ async def on_withdraw_action(callback: CallbackQuery) -> None:
         return
 
     status = "paid" if action == "paid" else "rejected"
+    if action not in ("paid", "rejected"):
+        await callback.answer("Неизвестное действие", show_alert=True)
+        return
     item = await withdrawals.set_status(withdrawal_id, status)
     if not item:
         await callback.answer("Заявка не найдена", show_alert=True)
@@ -222,21 +260,62 @@ async def on_withdraw_action(callback: CallbackQuery) -> None:
 
 @dp.pre_checkout_query()
 async def on_pre_checkout(query: PreCheckoutQuery) -> None:
-    await query.answer(ok=True)
+    payload = query.invoice_payload or ""
+
+    if payload.startswith("dross:"):
+        try:
+            amount = int(payload.split(":", 1)[1])
+        except ValueError:
+            await query.answer(ok=False, error_message="Некорректный счёт")
+            return
+        if amount < MIN_TOPUP or query.total_amount != stars_for(amount):
+            await query.answer(ok=False, error_message="Сумма счёта не совпадает")
+            return
+        await query.answer(ok=True)
+        return
+
+    if payload.startswith("currency:"):
+        try:
+            draft_id = int(payload.split(":", 1)[1])
+        except ValueError:
+            await query.answer(ok=False, error_message="Некорректный счёт")
+            return
+        draft = await draft_info(draft_id)
+        if not draft or draft["tg_id"] != query.from_user.id:
+            await query.answer(ok=False, error_message="Заявка не найдена")
+            return
+        if draft["status"] == "paid" and draft["meme_id"]:
+            await query.answer(ok=False, error_message="Валюта уже создана")
+            return
+        await query.answer(ok=True)
+        return
+
+    await query.answer(ok=False, error_message="Неизвестный платёж")
 
 
 @dp.message(F.successful_payment)
 async def on_successful_payment(message: Message) -> None:
     payment = message.successful_payment
-    payload = (payment.invoice_payload if payment else "") or ""
+    if not payment:
+        return
+
+    payload = (payment.invoice_payload or "") or ""
+    charge_id = payment.telegram_payment_charge_id or ""
+    user = message.from_user
 
     if payload.startswith("dross:"):
         try:
             amount = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        user = message.from_user
-        balance = await credit_dross(user.id, amount, user.username, user.first_name)
+        if not charge_id or not await remember_payment(charge_id, user.id, "dross", amount):
+            await message.answer("Этот платёж уже обработан.")
+            return
+        try:
+            balance = await credit_dross(user.id, amount, user.username, user.first_name)
+        except Exception:  # noqa: BLE001 - даём Telegram повторить обработку
+            await forget_payment(charge_id)
+            raise
         await message.answer(f"✅ +{amount} DROSS\nБаланс: {balance} DROSS")
         return
 
@@ -245,9 +324,42 @@ async def on_successful_payment(message: Message) -> None:
             draft_id = int(payload.split(":", 1)[1])
         except ValueError:
             return
-        meme_id = await finalize_draft(draft_id)
+        draft = await draft_info(draft_id)
+        if not draft or draft["tg_id"] != user.id:
+            try:
+                if charge_id:
+                    await message.bot.refund_star_payment(
+                        user_id=user.id, telegram_payment_charge_id=charge_id
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+            await message.answer("❌ Заявка на создание не найдена, звёзды возвращены.")
+            return
+        if not charge_id or not await remember_payment(charge_id, user.id, "currency", config.CURRENCY_STARS):
+            await message.answer("Этот платёж уже обработан.")
+            return
+
+        if draft["status"] == "paid" and draft["meme_id"]:
+            try:
+                await message.bot.refund_star_payment(
+                    user_id=user.id, telegram_payment_charge_id=charge_id
+                )
+                note = "Звёзды за повторную оплату возвращены."
+            except Exception:  # noqa: BLE001
+                note = "Повторная оплата требует возврата вручную."
+            await message.answer(f"Валюта уже создана. {note}")
+            return
+
+        try:
+            meme_id = await finalize_draft(draft_id)
+        except Exception:  # noqa: BLE001 - даём Telegram повторить обработку
+            await forget_payment(charge_id)
+            raise
         if meme_id:
             await message.answer("✅ Валюта создана! Открой биржу — она уже на рынке.")
+        else:
+            await forget_payment(charge_id)
+            await message.answer("❌ Не удалось создать валюту. Напиши владельцу.")
 
 
 async def start_bot() -> None:
