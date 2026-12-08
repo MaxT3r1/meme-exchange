@@ -67,7 +67,7 @@ main {
 }
 
 .claim {
-  display: block; width: 100%; margin-bottom: 14px; padding: 14px;
+  display: block; width: 100%; margin: 0 auto 14px; padding: 14px;
   border: 1px dashed var(--green-dim);
   background: linear-gradient(180deg, rgba(107, 255, 107, .08), transparent);
   color: var(--green); font: inherit; font-weight: 700; border-radius: 10px; cursor: pointer;
@@ -202,7 +202,10 @@ main {
   background: var(--panel2); border: 1px solid var(--line);
   border-radius: 8px; padding: 10px; outline: none; width: 100%;
 }
-#create-btn, #withdraw-btn { justify-self: center; width: min(420px, 100%); }
+#create-btn, #create-stars-btn, #withdraw-btn,
+#topup-btn, #tr-btn, #ct-btn {
+  justify-self: center; width: min(420px, 100%);
+}
 
 /* ---------- trade modal ---------- */
 
