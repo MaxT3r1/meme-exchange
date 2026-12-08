@@ -5,12 +5,12 @@ import time
 from . import config
 
 
-def power_cost(level: int) -> int:
-    return 5 * level * level
+def power_cost(level: int) -> float:
+    return round(level * 0.25, 2)
 
 
 def auto_cost(level: int) -> int:
-    return 50 * (2 ** level)
+    return 5 * (level + 1)
 
 
 async def ensure(db, user_id: int) -> dict:

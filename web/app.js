@@ -4,6 +4,18 @@ if (tg) {
   tg.expand();
   if (tg.setHeaderColor) tg.setHeaderColor('#070a07');
   if (tg.setBackgroundColor) tg.setBackgroundColor('#070a07');
+  if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+
+  const goFullscreen = () => {
+    if (!tg || typeof tg.requestFullscreen !== 'function' || tg.isFullscreen) return;
+    try {
+      const result = tg.requestFullscreen();
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch (e) { /* старые клиенты */ }
+  };
+
+  goFullscreen();
+  document.addEventListener('pointerdown', goFullscreen, { once: true });
 }
 
 document.getElementById('expand')?.addEventListener('click', () => {
@@ -18,7 +30,7 @@ const THEMES = { tech: 'техно', anime: 'аниме', memes: 'мемы', mon
 const RARITY = { common: 'обычный', uncommon: 'редкий', rare: 'легендарный', custom: 'авторский' };
 
 let me = null;
-let tab = 'market';
+let tab = 'clicker';
 let hypeCost = 10;
 let currencyStars = 250;
 let currencyDross = 5000;
