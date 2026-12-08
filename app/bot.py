@@ -11,7 +11,7 @@ from . import config
 
 dp = Dispatcher()
 
-bot_state: dict = {"started": False, "username": None, "error": None, "ts": None}
+bot_state: dict = {"started": False, "polling": False, "username": None, "error": None, "ts": None}
 
 
 def main_keyboard() -> InlineKeyboardMarkup:
@@ -47,4 +47,9 @@ async def start_bot() -> None:
             bot_state.update(started=False, error=repr(exc), ts=time.time())
             await asyncio.sleep(5)
 
-    await dp.start_polling(bot)
+    bot_state["polling"] = True
+    try:
+        await dp.start_polling(bot)
+    except Exception as exc:  # noqa: BLE001
+        bot_state.update(polling=False, error=repr(exc), ts=time.time())
+        raise
