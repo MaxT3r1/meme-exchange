@@ -30,7 +30,7 @@ let withdrawFee = 0.02;
 let detailId = null;
 let refreshing = false;
 let trade = null;
-let period = '24h';
+let period = '1d';
 let lastDetail = null;
 
 const fmt = (n) => Math.round(n).toLocaleString('ru-RU');
@@ -252,9 +252,11 @@ function detailHTML(d) {
     <div class="growth">за период: <span class="${growthUp ? 'up' : 'down'}">${growthUp ? '+' : ''}${growth.toFixed(1)}%</span></div>
 
     <div class="chart-tabs">
+      <button class="${period === '1m' ? 'active' : ''}" onclick="setPeriod('1m')">1м</button>
       <button class="${period === '1h' ? 'active' : ''}" onclick="setPeriod('1h')">1ч</button>
-      <button class="${period === '6h' ? 'active' : ''}" onclick="setPeriod('6h')">6ч</button>
-      <button class="${period === '24h' ? 'active' : ''}" onclick="setPeriod('24h')">24ч</button>
+      <button class="${period === '1d' ? 'active' : ''}" onclick="setPeriod('1d')">1д</button>
+      <button class="${period === '1w' ? 'active' : ''}" onclick="setPeriod('1w')">1н</button>
+      <button class="${period === '1M' ? 'active' : ''}" onclick="setPeriod('1M')">1мес</button>
     </div>
     <canvas id="chart" class="chart"></canvas>
 
@@ -274,6 +276,13 @@ function detailHTML(d) {
 
 function timeLabel(ts) {
   const d = new Date(ts * 1000);
+  const p = lastDetail && lastDetail.period;
+  if (p === '1m') {
+    return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+  if (p === '1w' || p === '1M') {
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  }
   return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 }
 
@@ -317,7 +326,7 @@ function drawChart() {
   max += span * 0.1;
 
   const slot = plotW / candles.length;
-  const bodyW = Math.min(18, Math.max(2, slot * 0.7));
+  const bodyW = Math.max(2, slot * 0.85);
   const xCenter = (i) => padL + slot * (i + 0.5);
   const y = (v) => padT + (1 - (v - min) / (max - min)) * plotH;
 
@@ -465,7 +474,7 @@ async function submitCurrencyDross() {
     toast('Валюта создана!');
     await loadMe();
     detailId = r.meme_id;
-    period = '24h';
+    period = '1d';
     await render();
   } catch (e) { toast(e.message, true); }
 }
@@ -477,7 +486,7 @@ async function waitDraft(id) {
       if (s.status === 'paid' && s.meme_id) {
         toast('Валюта создана!');
         detailId = s.meme_id;
-        period = '24h';
+        period = '1d';
         await render();
         return;
       }
@@ -492,7 +501,7 @@ async function waitDraft(id) {
 
 function openMeme(id) {
   detailId = id;
-  period = '24h';
+  period = '1d';
   render().catch((e) => toast(e.message, true));
   window.scrollTo(0, 0);
 }

@@ -22,6 +22,7 @@ DAILY_MAX = int(os.getenv("DAILY_MAX", "1500"))
 HYPE_COST = int(os.getenv("HYPE_COST", "10"))
 TICK_SECONDS = int(os.getenv("TICK_SECONDS", "30"))
 PRICE_NOISE = float(os.getenv("PRICE_NOISE", "0.002"))
+HISTORY_INTERVAL = int(os.getenv("HISTORY_INTERVAL", "300"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))

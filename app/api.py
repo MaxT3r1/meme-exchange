@@ -16,6 +16,14 @@ from .db import get_db
 
 app = FastAPI(title="Meme Exchange")
 
+_candle_cache: dict[tuple[int, str], tuple[float, list[dict]]] = {}
+CANDLE_TTL = 20
+
+
+def _invalidate_candles(meme_id: int) -> None:
+    for key in [k for k in _candle_cache if k[0] == meme_id]:
+        _candle_cache.pop(key, None)
+
 
 @app.middleware("http")
 async def no_cache_static(request, call_next):
@@ -186,59 +194,71 @@ async def market(user: dict = Depends(current_user)) -> dict:
 
 
 @app.get("/api/meme/{meme_id}")
-async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(current_user)) -> dict:
-    spans = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
-    seconds = spans.get(period, 24 * 3600)
+async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(current_user)) -> dict:
+    spans = {"1m": 60, "1h": 3600, "1d": 86400, "1w": 7 * 86400, "1M": 30 * 86400}
+    seconds = spans.get(period, 86400)
     now = int(time.time())
+    bucket = max(1, seconds // 60)
+
+    cache_key = (meme_id, period)
+    cached = _candle_cache.get(cache_key)
+    if cached is not None and time.time() - cached[0] < CANDLE_TTL:
+        slots_rows = cached[1]
+    else:
+        async with get_db() as db:
+            slots_rows = await db.execute_fetchall(
+                "WITH annotated AS ("
+                " SELECT (ts / ?) * ? AS slot, price,"
+                " FIRST_VALUE(price) OVER (PARTITION BY (ts / ?) ORDER BY ts, price) AS o,"
+                " LAST_VALUE(price) OVER (PARTITION BY (ts / ?) ORDER BY ts, price"
+                "  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS c,"
+                " MIN(price) OVER (PARTITION BY (ts / ?)) AS l,"
+                " MAX(price) OVER (PARTITION BY (ts / ?)) AS h"
+                " FROM price_history WHERE meme_id = ? AND ts >= ?"
+                ") SELECT slot, o, h, l, c FROM annotated GROUP BY slot ORDER BY slot",
+                (bucket, bucket, bucket, bucket, bucket, bucket, meme_id, now - seconds),
+            )
+        slots_rows = [dict(row) for row in slots_rows]
+        _candle_cache[cache_key] = (time.time(), slots_rows)
 
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (meme_id,))
         if not rows:
             raise HTTPException(status_code=404, detail="Мем не найден")
         meme = dict(rows[0])
-
-        history = await db.execute_fetchall(
-            "SELECT ts, price FROM price_history WHERE meme_id=? AND ts>=? ORDER BY ts",
-            (meme_id, now - seconds),
-        )
         holdings = await db.execute_fetchall(
             "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
         )
 
-    raw = [{"t": row["ts"], "p": round(row["price"], 2)} for row in history]
-
     candles = []
-    if raw:
-        bucket = max(1, seconds // 40)
-        slots: dict[int, list[float]] = {}
-        for point in raw:
-            slot = (point["t"] // bucket) * bucket
-            slots.setdefault(slot, []).append(point["p"])
-
-        first_slot = min(slots)
-        end_slot = max(max(slots), (now // bucket) * bucket)
-        last_close = None
-        slot = first_slot
+    if slots_rows:
+        by_slot = {int(row["slot"]): row for row in slots_rows}
+        start_slot = ((now - seconds) // bucket) * bucket
+        end_slot = (now // bucket) * bucket
+        last_close = float(next(iter(by_slot.values()))["o"])
+        slot = start_slot
         while slot <= end_slot:
-            prices = slots.get(slot)
-            if prices:
-                open_price = last_close if last_close is not None else prices[0]
-                close = prices[-1]
-                high = max(max(prices), open_price)
-                low = min(min(prices), open_price)
+            item = by_slot.get(slot)
+            if item is not None:
+                open_price = float(item["o"])
+                close = float(item["c"])
+                high = float(item["h"])
+                low = float(item["l"])
+                if last_close is not None:
+                    open_price = last_close
+                    high = max(high, open_price)
+                    low = min(low, open_price)
                 last_close = close
-                candles.append({"t": slot, "o": open_price, "h": high, "l": low, "c": close})
+                candles.append({
+                    "t": slot,
+                    "o": round(open_price, 2),
+                    "h": round(high, 2),
+                    "l": round(low, 2),
+                    "c": round(close, 2),
+                })
             elif last_close is not None:
-                # пустой интервал: держим цену последней сделки, чтобы не было разрывов
                 candles.append({"t": slot, "o": last_close, "h": last_close, "l": last_close, "c": last_close})
             slot += bucket
-
-    points = raw
-    if len(points) > 240:
-        step = len(points) / 240
-        points = [points[int(i * step)] for i in range(240)]
-        if points[-1] != raw[-1]:
-            points.append(raw[-1])
 
     prev = meme["prev_price"] or meme["price"]
     change = (meme["price"] - prev) / prev * 100 if prev else 0.0
@@ -258,7 +278,6 @@ async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(cu
         "owned": owned,
         "value": round(owned * meme["price"], 2),
         "hype": meme["hype"],
-        "history": points,
         "candles": candles,
         "period": period,
     }
@@ -303,6 +322,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         )
         await db.commit()
 
+    _invalidate_candles(meme["id"])
     return {"ok": True, "cost": cost, "balance": u["balance"] - cost, "price": round(new_price, 2)}
 
 
@@ -360,6 +380,7 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         )
         await db.commit()
 
+    _invalidate_candles(meme["id"])
     return {"ok": True, "revenue": revenue, "fee": fee, "price": round(new_price, 2)}
 
 

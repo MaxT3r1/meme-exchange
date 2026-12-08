@@ -15,7 +15,11 @@ def clamp(price: float, base_price: int) -> float:
 async def price_tick() -> None:
     """Цена двигается сделками и слабым случайным шумом. К базовой не возвращается."""
     async with get_db() as db:
-        rows = await db.execute_fetchall("SELECT id, base_price, price, hype FROM memes")
+        rows = await db.execute_fetchall(
+            "SELECT m.id, m.base_price, m.price, m.hype,"
+            " (SELECT MAX(ts) FROM price_history h WHERE h.meme_id = m.id) AS last_ts"
+            " FROM memes m"
+        )
         now = int(time.time())
         for row in rows:
             drift = random.uniform(-config.PRICE_NOISE, config.PRICE_NOISE)
@@ -25,12 +29,13 @@ async def price_tick() -> None:
                 "UPDATE memes SET prev_price=?, price=?, hype=? WHERE id=?",
                 (row["price"], price, hype, row["id"]),
             )
-            if abs(price - row["price"]) >= 0.01:
+            last_ts = row["last_ts"]
+            if abs(price - row["price"]) >= 0.01 and (last_ts is None or now - last_ts >= config.HISTORY_INTERVAL):
                 await db.execute(
                     "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
                     (row["id"], price, now),
                 )
-        await db.execute("DELETE FROM price_history WHERE ts < ?", (now - 2 * 86400,))
+        await db.execute("DELETE FROM price_history WHERE ts < ?", (now - 32 * 86400,))
         await db.commit()
 
 
