@@ -22,3 +22,19 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"value\":\"${{ secrets.TURSO_TOKEN }}\"}" \
             https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars/TURSO_TOKEN
+
+      - name: Set OWNER_TG_ID
+        run: |
+          curl -fsS -o /dev/null -X PUT \
+            -H "Authorization: Bearer ${{ secrets.RENDER_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d "{\"value\":\"7904089307\"}" \
+            https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars/OWNER_TG_ID
+
+      - name: Set DEV_MODE
+        run: |
+          curl -fsS -o /dev/null -X PUT \
+            -H "Authorization: Bearer ${{ secrets.RENDER_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d "{\"value\":\"0\"}" \
+            https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars/DEV_MODE

@@ -33,7 +33,6 @@ let me = null;
 let tab = 'clicker';
 let hypeCost = 10;
 let currencyStars = 250;
-let currencyDross = 5000;
 let ownerFree = false;
 let drossPerStar = 1000;
 let withdrawRate = 1500;
@@ -93,7 +92,6 @@ async function loadMe() {
   me = await api('/me');
   hypeCost = me.hype_cost;
   currencyStars = me.currency_stars || 250;
-  currencyDross = me.currency_dross_price || 5000;
   ownerFree = !!me.owner_free;
   drossPerStar = me.dross_per_star || 1000;
   withdrawRate = me.withdraw_rate || 1500;
