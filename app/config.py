@@ -22,6 +22,8 @@ TICK_SECONDS = int(os.getenv("TICK_SECONDS", "30"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
+CURRENCY_DROSS_PRICE = int(os.getenv("CURRENCY_DROSS_PRICE", "5000"))
+OWNER_TG_ID = int(os.getenv("OWNER_TG_ID", "7904089307"))
 CREATE_BASE_PRICE = int(os.getenv("CREATE_BASE_PRICE", "100"))
 CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "1000"))
 CREATOR_SHARE = float(os.getenv("CREATOR_SHARE", "0.1"))

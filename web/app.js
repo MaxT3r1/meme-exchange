@@ -21,6 +21,8 @@ let me = null;
 let tab = 'market';
 let hypeCost = 10;
 let currencyStars = 250;
+let currencyDross = 5000;
+let ownerFree = false;
 let detailId = null;
 let period = '24h';
 let lastDetail = null;
@@ -50,6 +52,8 @@ async function loadMe() {
   me = await api('/me');
   hypeCost = me.hype_cost;
   currencyStars = me.currency_stars || 250;
+  currencyDross = me.currency_dross_price || 5000;
+  ownerFree = !!me.owner_free;
   document.getElementById('balance').textContent = fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -278,7 +282,13 @@ function drawChart() {
 /* ---------- create currency ---------- */
 
 function createHTML() {
-  return `<div class="section-title">Своя валюта <span>${currencyStars} ⭐</span></div>
+  const priceLabel = ownerFree ? 'бесплатно' : `${currencyStars} ⭐ или ${fmt(currencyDross)} DROSS`;
+  const payButton = ownerFree
+    ? `<button class="claim" onclick="submitCurrencyDross()">Создать бесплатно (владелец)</button>`
+    : `<button class="claim" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>
+       <button class="claim" onclick="submitCurrencyDross()">Создать за ${fmt(currencyDross)} DROSS</button>`;
+
+  return `<div class="section-title">Своя валюта <span>${priceLabel}</span></div>
     <div class="form">
       <label>Тикер (3–6, латиница или цифры)
         <input id="f-ticker" maxlength="6" placeholder="KEK" autocapitalize="characters" autocomplete="off">
@@ -292,25 +302,28 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <button class="claim" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>
+      ${payButton}
     </div>
-    <div class="note">Валюта сразу появится на рынке. 10% сразу получишь ты. Оплата — Telegram Stars.</div>`;
+    <div class="note">Валюта сразу появится на рынке. 10% сразу получишь ты. Stars покупаются в мобильном Telegram.</div>`;
 }
 
-async function submitCurrency() {
+function readCurrencyForm() {
   const ticker = document.getElementById('f-ticker').value.trim().toUpperCase();
   const title = document.getElementById('f-title').value.trim();
   const emoji = document.getElementById('f-emoji').value.trim() || '🪙';
   const description = document.getElementById('f-desc').value.trim();
 
-  if (!/^[A-Z0-9]{3,6}$/.test(ticker)) return toast('Тикер: 3–6 латиницей или цифрами', true);
-  if (title.length < 2) return toast('Название минимум 2 символа', true);
+  if (!/^[A-Z0-9]{3,6}$/.test(ticker)) { toast('Тикер: 3–6 латиницей или цифрами', true); return null; }
+  if (title.length < 2) { toast('Название минимум 2 символа', true); return null; }
+  return { ticker, title, emoji, description };
+}
+
+async function submitCurrency() {
+  const form = readCurrencyForm();
+  if (!form) return;
 
   try {
-    const d = await api('/currency/draft', {
-      method: 'POST',
-      body: JSON.stringify({ ticker, title, emoji, description }),
-    });
+    const d = await api('/currency/draft', { method: 'POST', body: JSON.stringify(form) });
 
     if (tg && typeof tg.openInvoice === 'function') {
       tg.openInvoice(d.invoice_url, (status) => {
@@ -326,6 +339,20 @@ async function submitCurrency() {
       toast('Открой счёт для оплаты');
       waitDraft(d.draft_id);
     }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function submitCurrencyDross() {
+  const form = readCurrencyForm();
+  if (!form) return;
+
+  try {
+    const r = await api('/currency/create-dross', { method: 'POST', body: JSON.stringify(form) });
+    toast('Валюта создана!');
+    await loadMe();
+    detailId = r.meme_id;
+    period = '24h';
+    await render();
   } catch (e) { toast(e.message, true); }
 }
 

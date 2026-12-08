@@ -103,6 +103,18 @@ class DraftIn(BaseModel):
     description: str = ""
 
 
+def parse_draft(data: DraftIn) -> tuple[str, str, str, str]:
+    ticker = currency.clean_ticker(data.ticker)
+    title = currency.clean_title(data.title)
+    if not ticker:
+        raise HTTPException(status_code=400, detail="Тикер: 3–6 латинских букв или цифр")
+    if not title:
+        raise HTTPException(status_code=400, detail="Название: 2–24 символа, без мата")
+    emoji = (data.emoji or "🪙").strip()[:4] or "🪙"
+    description = (data.description or "").strip()[:80]
+    return ticker, title, emoji, description
+
+
 # ---------- API ----------
 
 @app.get("/api/me")
@@ -122,6 +134,8 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "claim_amount": claim_amount,
         "hype_cost": config.HYPE_COST,
         "currency_stars": config.CURRENCY_STARS,
+        "currency_dross_price": config.CURRENCY_DROSS_PRICE,
+        "owner_free": user["tg_id"] == config.OWNER_TG_ID,
     }
 
 
@@ -413,15 +427,7 @@ async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
 
 @app.post("/api/currency/draft")
 async def currency_draft(data: DraftIn, user: dict = Depends(current_user)) -> dict:
-    ticker = currency.clean_ticker(data.ticker)
-    title = currency.clean_title(data.title)
-    if not ticker:
-        raise HTTPException(status_code=400, detail="Тикер: 3–6 латинских букв или цифр")
-    if not title:
-        raise HTTPException(status_code=400, detail="Название: 2–24 символа, без мата")
-
-    emoji = (data.emoji or "🪙").strip()[:4] or "🪙"
-    description = (data.description or "").strip()[:80]
+    ticker, title, emoji, description = parse_draft(data)
 
     async with get_db() as db:
         existing = await db.execute_fetchall(
@@ -466,6 +472,44 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
         "ticker": draft["ticker"],
         "stars": config.CURRENCY_STARS,
     }
+
+
+@app.post("/api/currency/create-dross")
+async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user)) -> dict:
+    ticker, title, emoji, description = parse_draft(data)
+    price = 0 if user["tg_id"] == config.OWNER_TG_ID else config.CURRENCY_DROSS_PRICE
+
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        u = dict(rows[0])
+        if u["balance"] < price:
+            raise HTTPException(status_code=400, detail=f"Нужно {price} DROSS")
+
+        existing = await db.execute_fetchall(
+            "SELECT id FROM currency_drafts WHERE user_id=? AND status='pending'", (user["id"],)
+        )
+        if existing:
+            raise HTTPException(status_code=400, detail="У тебя уже есть незавершённое создание")
+
+        if price:
+            await db.execute("UPDATE users SET balance=balance-? WHERE id=?", (price, u["id"]))
+
+        cursor = await db.execute(
+            "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description) VALUES(?,?,?,?,?)",
+            (user["id"], ticker, title, emoji, description),
+        )
+        draft_id = cursor.lastrowid
+        await db.commit()
+
+    meme_id = await currency.finalize_draft(draft_id)
+    if not meme_id:
+        if price:
+            async with get_db() as db:
+                await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (price, user["id"]))
+                await db.commit()
+        raise HTTPException(status_code=500, detail="Не удалось создать валюту")
+
+    return {"ok": True, "meme_id": meme_id, "cost": price}
 
 
 # ---------- static ----------
