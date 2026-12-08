@@ -35,7 +35,8 @@ let hypeCost = 10;
 let currencyStars = 250;
 let currencyDross = 5000;
 let ownerFree = false;
-let drossPerStar = 100;
+let drossPerStar = 1000;
+let withdrawRate = 1500;
 let sellFee = 0.002;
 let withdrawMin = 100;
 let withdrawFee = 0.02;
@@ -92,7 +93,8 @@ async function loadMe() {
   currencyStars = me.currency_stars || 250;
   currencyDross = me.currency_dross_price || 5000;
   ownerFree = !!me.owner_free;
-  drossPerStar = me.dross_per_star || 100;
+  drossPerStar = me.dross_per_star || 1000;
+  withdrawRate = me.withdraw_rate || 1500;
   sellFee = me.sell_fee ?? 0.002;
   withdrawMin = me.withdraw_min_stars || 100;
   withdrawFee = me.withdraw_fee ?? 0.02;
@@ -147,7 +149,7 @@ function marketHTML(memes, marketCap, trending) {
       <span>Капитализация рынка</span>
       <b>${fmt(marketCap)} DROSS</b>
     </div>
-    <div class="rate-line">💱 1 ⭐ = ${fmt(drossPerStar)} DROSS · пополнить: /buy</div>
+    <div class="rate-line">💱 1 ⭐ = ${fmt(drossPerStar)} DROSS · вывод ${fmt(withdrawRate)} · /buy</div>
     ${trend}
     <div class="section-title">Рынок <span>цены двигаются сами</span></div>
     ${memes.length
@@ -199,7 +201,7 @@ function withdrawHTML(d) {
       <div class="sub">${withdrawStatus(w.status)}</div>
     </div>`).join('');
 
-  return `<div class="section-title">Вывод в ⭐ <span>от ${withdrawMin} · комиссия ${(withdrawFee * 100).toFixed(0)}%</span></div>
+  return `<div class="section-title">Вывод в ⭐ <span>от ${withdrawMin} · ${fmt(withdrawRate)} DROSS/⭐</span></div>
     <div class="form">
       <label>Сколько звёзд вывести
         <input id="w-stars" type="number" min="${withdrawMin}" value="${withdrawMin}" oninput="updateWithdrawHint()">
@@ -216,7 +218,7 @@ function updateWithdrawHint() {
   const totalEl = document.getElementById('w-total');
   if (!input || !totalEl) return;
   const stars = Math.max(0, parseInt(input.value, 10) || 0);
-  const total = Math.ceil(stars * drossPerStar * (1 + withdrawFee));
+  const total = Math.ceil(stars * withdrawRate * (1 + withdrawFee));
   totalEl.textContent = `${fmt(total)} DROSS`;
 }
 

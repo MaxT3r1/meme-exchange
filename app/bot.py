@@ -92,7 +92,8 @@ async def cmd_start(message: Message) -> None:
 @dp.message(Command("rate"))
 async def cmd_rate(message: Message) -> None:
     await message.answer(
-        f"💱 <b>Курс</b>: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n\n"
+        f"💱 <b>Курс покупки</b>: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n"
+        f"<b>Вывод</b>: 1 ⭐ = {config.WITHDRAW_RATE} DROSS\n\n"
         "Пополнить без комиссии: /buy",
         parse_mode="HTML",
     )

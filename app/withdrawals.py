@@ -11,7 +11,7 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
     if stars < config.WITHDRAW_MIN_STARS:
         raise ValueError(f"Минимум {config.WITHDRAW_MIN_STARS} ⭐")
 
-    base = stars * config.DROSS_PER_STAR
+    base = stars * config.WITHDRAW_RATE
     fee = math.ceil(base * config.WITHDRAW_FEE)
     total = base + fee
 
