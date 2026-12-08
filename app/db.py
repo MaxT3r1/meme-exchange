@@ -113,7 +113,9 @@ CREATE TABLE IF NOT EXISTS clickers (
     user_id     INTEGER PRIMARY KEY,
     power       INTEGER NOT NULL DEFAULT 1,
     auto        INTEGER NOT NULL DEFAULT 0,
-    last_tick   INTEGER NOT NULL DEFAULT 0
+    last_tick   INTEGER NOT NULL DEFAULT 0,
+    earned_today REAL NOT NULL DEFAULT 0,
+    day         TEXT
 );
 """
 
@@ -238,6 +240,8 @@ async def _prepare(db) -> None:
         "ALTER TABLE memes ADD COLUMN supply INTEGER NOT NULL DEFAULT 1000",
         "ALTER TABLE memes ADD COLUMN creator_id INTEGER",
         "ALTER TABLE currency_drafts ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE clickers ADD COLUMN earned_today REAL NOT NULL DEFAULT 0",
+        "ALTER TABLE clickers ADD COLUMN day TEXT",
     ):
         try:
             await db.execute(statement)

@@ -34,6 +34,10 @@ def auto_cost(level: int) -> int:
     return 10 * (level + 1)
 
 
+def today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
 async def ensure(db, user_id: int) -> dict:
     rows = await db.execute_fetchall("SELECT * FROM clickers WHERE user_id=?", (user_id,))
     if rows:
@@ -41,11 +45,32 @@ async def ensure(db, user_id: int) -> dict:
 
     now = int(time.time())
     await db.execute(
-        "INSERT INTO clickers(user_id, power, auto, last_tick) VALUES(?,?,?,?)",
-        (user_id, 1, 0, now),
+        "INSERT INTO clickers(user_id, power, auto, last_tick, earned_today, day)"
+        " VALUES(?,?,?,?,?,?)",
+        (user_id, 1, 0, now, 0, today()),
     )
     await db.commit()
-    return {"user_id": user_id, "power": 1, "auto": 0, "last_tick": now}
+    return {
+        "user_id": user_id,
+        "power": 1,
+        "auto": 0,
+        "last_tick": now,
+        "earned_today": 0,
+        "day": today(),
+    }
+
+
+async def reset_daily(db, row: dict) -> None:
+    current = today()
+    if row.get("day") == current:
+        return
+    row["earned_today"] = 0
+    row["day"] = current
+    await db.execute(
+        "UPDATE clickers SET earned_today=0, day=? WHERE user_id=?",
+        (current, row["user_id"]),
+    )
+    await db.commit()
 
 
 async def accrue(db, row: dict) -> None:
@@ -70,6 +95,7 @@ async def accrue(db, row: dict) -> None:
 def state(row: dict, balance: float) -> dict:
     power = int(row.get("power") or 1)
     auto = int(row.get("auto") or 0)
+    earned = float(row.get("earned_today") or 0)
     return {
         "power": power,
         "auto": auto,
@@ -79,5 +105,8 @@ def state(row: dict, balance: float) -> dict:
         "auto_cost": auto_cost(auto),
         "max_power": config.CLICK_MAX_POWER,
         "max_auto": config.CLICK_MAX_AUTO,
+        "daily_max": config.CLICK_DAILY_MAX,
+        "earned_today": round(earned, 6),
+        "remaining_today": round(max(0.0, config.CLICK_DAILY_MAX - earned), 6),
         "balance": balance,
     }

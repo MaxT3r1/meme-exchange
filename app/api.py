@@ -334,6 +334,8 @@ async def clicker_state(user: dict = Depends(current_user)) -> dict:
         row = await clicker.ensure(db, user["id"])
         await clicker.accrue(db, row)
         row = await clicker.ensure(db, user["id"])
+        await clicker.reset_daily(db, row)
+        row = await clicker.ensure(db, user["id"])
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
     return clicker.state(row, rows[0]["balance"])
 
@@ -352,15 +354,31 @@ async def click(user: dict = Depends(current_user)) -> dict:
         row = await clicker.ensure(db, user["id"])
         await clicker.accrue(db, row)
         row = await clicker.ensure(db, user["id"])
-        reward = round(int(row["power"]) * config.CLICK_REWARD, 6)
+        await clicker.reset_daily(db, row)
+        row = await clicker.ensure(db, user["id"])
+
+        remaining = max(0.0, config.CLICK_DAILY_MAX - float(row.get("earned_today") or 0))
+        if remaining <= 0:
+            raise HTTPException(status_code=429, detail="Дневной лимит кликов исчерпан")
+
+        reward = min(round(int(row["power"]) * config.CLICK_REWARD, 6), remaining)
         await db.execute(
             "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+            (reward, user["id"]),
+        )
+        await db.execute(
+            "UPDATE clickers SET earned_today=ROUND(earned_today+?, 6) WHERE user_id=?",
             (reward, user["id"]),
         )
         await db.commit()
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
 
-    return {"ok": True, "reward": reward, "balance": rows[0]["balance"]}
+    return {
+        "ok": True,
+        "reward": reward,
+        "balance": rows[0]["balance"],
+        "remaining_today": round(remaining - reward, 6),
+    }
 
 
 class UpgradeIn(BaseModel):

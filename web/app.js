@@ -283,6 +283,7 @@ function clickerHTML(d) {
         </div>
       </div>
     </div>
+    <div class="note" id="click-remaining">Осталось сегодня: ${fmt(d.remaining_today)} из ${fmt(d.daily_max)} DROSS</div>
     <div class="note">Автокликер капает до 8 часов отсутствия. Улучшения покупаются за DROSS.</div>`;
 }
 
@@ -302,8 +303,10 @@ async function doClick(event) {
 
     const earnedEl = document.getElementById('click-earned');
     const countEl = document.getElementById('click-count');
+    const remainingEl = document.getElementById('click-remaining');
     if (earnedEl) earnedEl.textContent = fmt(clickEarned);
     if (countEl) countEl.textContent = clickCount;
+    if (remainingEl) remainingEl.textContent = `Осталось сегодня: ${fmt(r.remaining_today)} из ${fmt(clickerState ? clickerState.daily_max : 5000)} DROSS`;
 
     if (me) me.balance = r.balance;
     document.getElementById('balance').textContent = unlimited ? '∞' : fmt(r.balance);
