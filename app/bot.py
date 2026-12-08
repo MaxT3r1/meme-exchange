@@ -3,11 +3,18 @@ from __future__ import annotations
 import asyncio
 import time
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    PreCheckoutQuery,
+    WebAppInfo,
+)
 
 from . import config
+from .currency import finalize_draft
 
 dp = Dispatcher()
 
@@ -29,10 +36,32 @@ async def cmd_start(message: Message) -> None:
     await message.answer(
         "💀 <b>МЕМ-БИРЖА</b>\n\n"
         "Мемы — это активы. Покупай, продавай, хайпуй и собирай редкие экземпляры.\n\n"
-        "Валюта — <b>DROSS</b>. Заходи каждый день за бонусом и держи стрик.",
+        "Валюта — <b>DROSS</b>. Заходи каждый день за бонусом и держи стрик.\n\n"
+        "Свою валюту можно создать за Telegram Stars.",
         reply_markup=main_keyboard(),
         parse_mode="HTML",
     )
+
+
+@dp.pre_checkout_query()
+async def on_pre_checkout(query: PreCheckoutQuery) -> None:
+    await query.answer(ok=True)
+
+
+@dp.message(F.successful_payment)
+async def on_successful_payment(message: Message) -> None:
+    payment = message.successful_payment
+    payload = (payment.invoice_payload if payment else "") or ""
+    if not payload.startswith("currency:"):
+        return
+    try:
+        draft_id = int(payload.split(":", 1)[1])
+    except ValueError:
+        return
+
+    meme_id = await finalize_draft(draft_id)
+    if meme_id:
+        await message.answer("✅ Валюта создана! Открой биржу — она уже на рынке.")
 
 
 async def start_bot() -> None:

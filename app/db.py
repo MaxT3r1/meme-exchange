@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS memes (
     prev_price  REAL NOT NULL,
     supply      INTEGER NOT NULL DEFAULT 1000,
     circulating INTEGER NOT NULL DEFAULT 0,
-    hype        INTEGER NOT NULL DEFAULT 0
+    hype        INTEGER NOT NULL DEFAULT 0,
+    creator_id  INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS holdings (
@@ -76,6 +77,18 @@ CREATE TABLE IF NOT EXISTS price_history (
 
 CREATE INDEX IF NOT EXISTS idx_history_meme_ts ON price_history(meme_id, ts);
 CREATE INDEX IF NOT EXISTS idx_history_ts ON price_history(ts);
+
+CREATE TABLE IF NOT EXISTS currency_drafts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL,
+    ticker      TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    emoji       TEXT NOT NULL DEFAULT '🪙',
+    description TEXT,
+    status      TEXT NOT NULL DEFAULT 'pending',
+    meme_id     INTEGER,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 # slug, title, emoji, theme, rarity, base_price
@@ -115,6 +128,17 @@ async def init_db() -> None:
             await db.execute("ALTER TABLE memes ADD COLUMN supply INTEGER NOT NULL DEFAULT 1000")
         except Exception:  # noqa: BLE001 - колонка уже есть
             pass
+
+        try:
+            await db.execute("ALTER TABLE memes ADD COLUMN creator_id INTEGER")
+        except Exception:  # noqa: BLE001 - колонка уже есть
+            pass
+
+        await db.execute("CREATE TABLE IF NOT EXISTS currency_drafts ("
+                         "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,"
+                         "ticker TEXT NOT NULL, title TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '🪙',"
+                         "description TEXT, status TEXT NOT NULL DEFAULT 'pending', meme_id INTEGER,"
+                         "created_at TEXT NOT NULL DEFAULT (datetime('now')))")
 
         for slug, title, emoji, theme, rarity, base in SEED_MEMES:
             await db.execute(

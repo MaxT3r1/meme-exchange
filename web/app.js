@@ -14,12 +14,13 @@ document.getElementById('expand')?.addEventListener('click', () => {
 });
 
 const view = document.getElementById('view');
-const THEMES = { tech: 'техно', anime: 'аниме', memes: 'мемы', money: 'деньги', games: 'игры' };
-const RARITY = { common: 'обычный', uncommon: 'редкий', rare: 'легендарный' };
+const THEMES = { tech: 'техно', anime: 'аниме', memes: 'мемы', money: 'деньги', games: 'игры', user: 'свои' };
+const RARITY = { common: 'обычный', uncommon: 'редкий', rare: 'легендарный', custom: 'авторский' };
 
 let me = null;
 let tab = 'market';
 let hypeCost = 10;
+let currencyStars = 250;
 let detailId = null;
 let period = '24h';
 let lastDetail = null;
@@ -48,6 +49,7 @@ function toast(msg, bad = false) {
 async function loadMe() {
   me = await api('/me');
   hypeCost = me.hype_cost;
+  currencyStars = me.currency_stars || 250;
   document.getElementById('balance').textContent = fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -75,22 +77,29 @@ function memeCard(m) {
       </div>
     </div>
     <div class="row bottom">
-      <div class="owned">в портфеле: <b>${m.owned}</b></div>
+      <div class="owned">в портфеле: <b>${m.owned}</b> · 🔥 ${m.hype}</div>
       <div class="actions">
         <button class="btn buy" onclick="doBuy(${m.id})">Купить</button>
         <button class="btn sell" onclick="doSell(${m.id})">Продать</button>
-        <button class="btn hype" onclick="doHype(${m.id})" title="Хайпануть за ${hypeCost}">🔥</button>
+        <button class="btn hype" onclick="doHype(${m.id})" title="Поднять в рекомендациях за ${hypeCost} DROSS">🔥</button>
       </div>
     </div>
   </div>`;
 }
 
-function marketHTML(memes, marketCap) {
+function marketHTML(memes, marketCap, trending) {
+  const trend = trending && trending.length
+    ? `<div class="section-title">В тренде <span>по хайпу</span></div>
+       <div class="trend-row">${trending.map((t) => `
+         <button class="trend-chip" onclick="openMeme(${t.id})">${t.emoji} ${esc(t.title)} <b>🔥${t.hype}</b></button>`).join('')}</div>`
+    : '';
+
   return `${claimBlock()}
     <div class="market-bar">
       <span>Капитализация рынка</span>
       <b>${fmt(marketCap)} DROSS</b>
     </div>
+    ${trend}
     <div class="section-title">Рынок <span>цены двигаются сами</span></div>
     <div class="cards">${memes.map(memeCard).join('')}</div>`;
 }
@@ -166,7 +175,7 @@ function detailHTML(d) {
       <div class="emoji big">${d.emoji}</div>
       <div class="grow">
         <div class="detail-title">${esc(d.title)}</div>
-        <div class="sub">${THEMES[d.theme] || d.theme} · ${RARITY[d.rarity] || d.rarity}</div>
+        <div class="sub">${THEMES[d.theme] || d.theme} · ${RARITY[d.rarity] || d.rarity} · 🔥 ${d.hype}</div>
       </div>
     </div>
 
@@ -266,6 +275,78 @@ function drawChart() {
   ctx.fill();
 }
 
+/* ---------- create currency ---------- */
+
+function createHTML() {
+  return `<div class="section-title">Своя валюта <span>${currencyStars} ⭐</span></div>
+    <div class="form">
+      <label>Тикер (3–6, латиница или цифры)
+        <input id="f-ticker" maxlength="6" placeholder="KEK" autocapitalize="characters" autocomplete="off">
+      </label>
+      <label>Название
+        <input id="f-title" maxlength="24" placeholder="Мой мемкоин" autocomplete="off">
+      </label>
+      <label>Эмодзи
+        <input id="f-emoji" maxlength="4" value="🪙">
+      </label>
+      <label>Описание
+        <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
+      </label>
+      <button class="claim" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>
+    </div>
+    <div class="note">Валюта сразу появится на рынке. 10% сразу получишь ты. Оплата — Telegram Stars.</div>`;
+}
+
+async function submitCurrency() {
+  const ticker = document.getElementById('f-ticker').value.trim().toUpperCase();
+  const title = document.getElementById('f-title').value.trim();
+  const emoji = document.getElementById('f-emoji').value.trim() || '🪙';
+  const description = document.getElementById('f-desc').value.trim();
+
+  if (!/^[A-Z0-9]{3,6}$/.test(ticker)) return toast('Тикер: 3–6 латиницей или цифрами', true);
+  if (title.length < 2) return toast('Название минимум 2 символа', true);
+
+  try {
+    const d = await api('/currency/draft', {
+      method: 'POST',
+      body: JSON.stringify({ ticker, title, emoji, description }),
+    });
+
+    if (tg && typeof tg.openInvoice === 'function') {
+      tg.openInvoice(d.invoice_url, (status) => {
+        if (status === 'paid') {
+          toast('Оплачено, создаём…');
+          waitDraft(d.draft_id);
+        } else if (status === 'cancelled' || status === 'failed') {
+          toast('Оплата не прошла', true);
+        }
+      });
+    } else {
+      window.open(d.invoice_url, '_blank');
+      toast('Открой счёт для оплаты');
+      waitDraft(d.draft_id);
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function waitDraft(id) {
+  for (let i = 0; i < 20; i++) {
+    try {
+      const s = await api(`/currency/draft/${id}`);
+      if (s.status === 'paid' && s.meme_id) {
+        toast('Валюта создана!');
+        detailId = s.meme_id;
+        period = '24h';
+        await render();
+        return;
+      }
+      if (s.status === 'cancelled') { toast('Создание отменено', true); return; }
+    } catch (e) { /* retry */ }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  toast('Платёж обрабатывается, проверь позже', false);
+}
+
 /* ---------- navigation ---------- */
 
 function openMeme(id) {
@@ -294,11 +375,13 @@ async function render() {
   }
   if (tab === 'market') {
     const d = await api('/market');
-    view.innerHTML = marketHTML(d.memes, d.market_cap);
+    view.innerHTML = marketHTML(d.memes, d.market_cap, d.trending);
   } else if (tab === 'portfolio') {
     view.innerHTML = portfolioHTML(await api('/portfolio'));
   } else if (tab === 'top') {
     view.innerHTML = topHTML(await api('/leaderboard'));
+  } else if (tab === 'create') {
+    view.innerHTML = createHTML();
   } else {
     view.innerHTML = styleHTML(await api('/cosmetics'));
   }
@@ -336,7 +419,7 @@ async function doSell(id) {
 async function doHype(id) {
   try {
     await api('/hype', { method: 'POST', body: JSON.stringify({ meme_id: id }) });
-    toast('Хайп +1 🔥');
+    toast('Популярность +1 🔥');
     await loadMe();
     await render();
   } catch (e) { toast(e.message, true); }

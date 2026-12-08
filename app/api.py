@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, config
+from . import auth, config, currency, payments
 from .bot import bot_state
 from .db import get_db
 
@@ -82,6 +82,7 @@ def meme_payload(row: dict, owned: int = 0) -> dict:
         "change": round(change, 2),
         "owned": owned,
         "circulating": row["circulating"],
+        "hype": row["hype"],
         "market_cap": round(row["price"] * row.get("supply", 1000)),
     }
 
@@ -93,6 +94,13 @@ class TradeIn(BaseModel):
 
 class MemeIn(BaseModel):
     meme_id: int
+
+
+class DraftIn(BaseModel):
+    ticker: str
+    title: str
+    emoji: str = "🪙"
+    description: str = ""
 
 
 # ---------- API ----------
@@ -113,6 +121,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "can_claim": last != today,
         "claim_amount": claim_amount,
         "hype_cost": config.HYPE_COST,
+        "currency_stars": config.CURRENCY_STARS,
     }
 
 
@@ -145,9 +154,12 @@ async def market(user: dict = Depends(current_user)) -> dict:
             "ORDER BY m.theme, m.base_price",
             (user["id"],),
         )
+    payloads = [meme_payload(dict(r), r["owned"]) for r in rows]
+    trending = sorted([item for item in payloads if item["hype"] > 0], key=lambda item: item["hype"], reverse=True)[:3]
     return {
-        "memes": [meme_payload(dict(r), r["owned"]) for r in rows],
+        "memes": payloads,
         "market_cap": round(sum(r["price"] * r["supply"] for r in rows)),
+        "trending": trending,
     }
 
 
@@ -196,6 +208,7 @@ async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(cu
         "market_cap": round(meme["price"] * meme["supply"]),
         "owned": owned,
         "value": round(owned * meme["price"], 2),
+        "hype": meme["hype"],
         "history": points,
         "period": period,
     }
@@ -295,12 +308,11 @@ async def hype(data: MemeIn, user: dict = Depends(current_user)) -> dict:
         if u["balance"] < cost:
             raise HTTPException(status_code=400, detail="Не хватает DROSS на хайп")
 
-        new_price = min(meme["price"] * 1.02, meme["base_price"] * 8)
         await db.execute("UPDATE users SET balance=balance-?, xp=xp+5 WHERE id=?", (cost, u["id"]))
-        await db.execute("UPDATE memes SET hype=hype+1, price=? WHERE id=?", (new_price, meme["id"]))
+        await db.execute("UPDATE memes SET hype=hype+1 WHERE id=?", (meme["id"],))
         await db.commit()
 
-    return {"ok": True, "price": round(new_price, 2), "cost": cost}
+    return {"ok": True, "hype": meme["hype"] + 1, "cost": cost}
 
 
 @app.get("/api/portfolio")
@@ -397,6 +409,63 @@ async def cosmetics(user: dict = Depends(current_user)) -> dict:
 @app.post("/api/cosmetics/buy")
 async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
     raise HTTPException(status_code=501, detail="Оплата Stars ещё не подключена")
+
+
+@app.post("/api/currency/draft")
+async def currency_draft(data: DraftIn, user: dict = Depends(current_user)) -> dict:
+    ticker = currency.clean_ticker(data.ticker)
+    title = currency.clean_title(data.title)
+    if not ticker:
+        raise HTTPException(status_code=400, detail="Тикер: 3–6 латинских букв или цифр")
+    if not title:
+        raise HTTPException(status_code=400, detail="Название: 2–24 символа, без мата")
+
+    emoji = (data.emoji or "🪙").strip()[:4] or "🪙"
+    description = (data.description or "").strip()[:80]
+
+    async with get_db() as db:
+        existing = await db.execute_fetchall(
+            "SELECT id FROM currency_drafts WHERE user_id=? AND status='pending'", (user["id"],)
+        )
+        if existing:
+            raise HTTPException(status_code=400, detail="У тебя уже есть незавершённое создание")
+
+        cursor = await db.execute(
+            "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description) VALUES(?,?,?,?,?)",
+            (user["id"], ticker, title, emoji, description),
+        )
+        draft_id = cursor.lastrowid
+        await db.commit()
+
+    try:
+        invoice_url = await payments.create_currency_invoice(draft_id, title)
+    except Exception as exc:  # noqa: BLE001
+        async with get_db() as db:
+            await db.execute("UPDATE currency_drafts SET status='cancelled' WHERE id=?", (draft_id,))
+            await db.commit()
+        raise HTTPException(status_code=502, detail=f"Не удалось создать счёт: {exc}") from exc
+
+    return {"draft_id": draft_id, "invoice_url": invoice_url, "stars": config.CURRENCY_STARS}
+
+
+@app.get("/api/currency/draft/{draft_id}")
+async def currency_draft_status(draft_id: int, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT * FROM currency_drafts WHERE id=? AND user_id=?", (draft_id, user["id"])
+        )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Создание не найдено")
+
+    draft = dict(rows[0])
+    return {
+        "id": draft["id"],
+        "status": draft["status"],
+        "meme_id": draft["meme_id"],
+        "title": draft["title"],
+        "ticker": draft["ticker"],
+        "stars": config.CURRENCY_STARS,
+    }
 
 
 # ---------- static ----------

@@ -13,14 +13,17 @@ def clamp(price: float, base_price: int) -> float:
 
 
 async def price_tick() -> None:
-    """Один шаг рынка: случайный дрейф + давление от хайпа, хайп медленно затухает."""
+    """Один шаг рынка: цена двигается сделками и лёгким случайным дрейфом.
+
+    Хайп на цену не влияет — он только поднимает мем в рекомендациях и медленно затухает.
+    """
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT id, base_price, price, hype FROM memes")
         now = int(time.time())
         for row in rows:
-            drift = random.gauss(0.0, 0.02) + row["hype"] * 0.002
+            drift = random.gauss(0.0, 0.02)
             price = clamp(row["price"] * (1.0 + drift), row["base_price"])
-            hype = int(row["hype"] * 0.9)
+            hype = int(row["hype"] * 0.99)
             await db.execute(
                 "UPDATE memes SET prev_price=?, price=?, hype=? WHERE id=?",
                 (row["price"], price, hype, row["id"]),
