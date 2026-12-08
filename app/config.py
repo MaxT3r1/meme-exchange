@@ -9,6 +9,8 @@ load_dotenv(BASE_DIR / ".env")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.getenv("WEBAPP_URL", "http://localhost:8000").rstrip("/")
 DB_PATH = os.getenv("DB_PATH", str(BASE_DIR / "data" / "app.db"))
+TURSO_URL = os.getenv("TURSO_URL", "").strip()
+TURSO_TOKEN = os.getenv("TURSO_TOKEN", "").strip()
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
 DEV_MODE = os.getenv("DEV_MODE", "1") == "1"

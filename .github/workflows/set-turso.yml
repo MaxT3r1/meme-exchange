@@ -1,0 +1,24 @@
+name: set-turso
+
+on:
+  workflow_dispatch:
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set TURSO_URL
+        run: |
+          curl -fsS -o /dev/null -X PUT \
+            -H "Authorization: Bearer ${{ secrets.RENDER_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d "{\"value\":\"${{ secrets.TURSO_URL }}\"}" \
+            https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars/TURSO_URL
+
+      - name: Set TURSO_TOKEN
+        run: |
+          curl -fsS -o /dev/null -X PUT \
+            -H "Authorization: Bearer ${{ secrets.RENDER_KEY }}" \
+            -H "Content-Type: application/json" \
+            -d "{\"value\":\"${{ secrets.TURSO_TOKEN }}\"}" \
+            https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars/TURSO_TOKEN

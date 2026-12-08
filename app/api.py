@@ -592,3 +592,8 @@ async def health() -> dict:
 @app.get("/api/status")
 async def status() -> dict:
     return bot_state
+
+
+@app.get("/api/db")
+async def db_info() -> dict:
+    return {"backend": "turso" if config.TURSO_URL else "sqlite"}

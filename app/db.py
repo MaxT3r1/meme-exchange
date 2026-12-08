@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import aiohttp
 import aiosqlite
 
 from . import config
@@ -128,52 +130,153 @@ SEED_COSMETICS = [
 ]
 
 
+# ---------- Turso (libSQL over Hrana HTTP) ----------
+
+def _encode(value):
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, bool):
+        return {"type": "integer", "value": "1" if value else "0"}
+    if isinstance(value, int):
+        return {"type": "integer", "value": str(value)}
+    if isinstance(value, float):
+        return {"type": "float", "value": value}
+    if isinstance(value, bytes):
+        return {"type": "blob", "base64": base64.b64encode(value).decode()}
+    return {"type": "text", "value": str(value)}
+
+
+def _decode(value):
+    kind = value.get("type")
+    if kind == "null":
+        return None
+    if kind == "integer":
+        return int(value["value"])
+    if kind == "float":
+        return float(value["value"])
+    if kind == "blob":
+        return base64.b64decode(value["base64"])
+    return value.get("value")
+
+
+class _Cursor:
+    def __init__(self, lastrowid: int = 0):
+        self.lastrowid = lastrowid
+
+
+class TursoDB:
+    def __init__(self, url: str, token: str):
+        host = url.replace("libsql://", "").replace("wss://", "").replace("https://", "")
+        self.endpoint = f"https://{host.rstrip('/')}/v2/pipeline"
+        self.token = token
+        self._session: aiohttp.ClientSession | None = None
+
+    async def _post(self, sql: str, params) -> dict:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        body = {
+            "requests": [
+                {"type": "execute", "stmt": {"sql": sql, "args": [_encode(v) for v in params]}}
+            ]
+        }
+        async with self._session.post(
+            self.endpoint,
+            json=body,
+            headers={"Authorization": f"Bearer {self.token}"},
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as response:
+            status = response.status
+            data = await response.json(content_type=None)
+
+        if status != 200:
+            raise RuntimeError(f"Turso HTTP {status}: {data}")
+
+        result = data["results"][0]
+        if result.get("type") != "ok":
+            raise RuntimeError(f"Turso error: {result}")
+        return result["response"]["result"]
+
+    async def execute(self, sql: str, params=()) -> _Cursor:
+        result = await self._post(sql, params)
+        last = result.get("last_insert_rowid")
+        return _Cursor(int(last) if last is not None else 0)
+
+    async def execute_fetchall(self, sql: str, params=()) -> list[dict]:
+        result = await self._post(sql, params)
+        columns = [column["name"] for column in result.get("cols") or []]
+        return [
+            {columns[i]: _decode(value) for i, value in enumerate(raw)}
+            for raw in result.get("rows") or []
+        ]
+
+    async def commit(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+
+
+# ---------- init ----------
+
+async def _prepare(db) -> None:
+    for statement in (
+        "ALTER TABLE memes ADD COLUMN supply INTEGER NOT NULL DEFAULT 1000",
+        "ALTER TABLE memes ADD COLUMN creator_id INTEGER",
+    ):
+        try:
+            await db.execute(statement)
+        except Exception:  # noqa: BLE001 - колонка уже есть
+            pass
+
+    if config.SEED_MEMES:
+        for slug, title, emoji, theme, rarity, base in SEED_MEMES:
+            await db.execute(
+                "INSERT OR IGNORE INTO memes(slug, title, emoji, theme, rarity, base_price, price, prev_price)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (slug, title, emoji, theme, rarity, base, base, base),
+            )
+
+    for code, title, desc, stars in SEED_COSMETICS:
+        await db.execute(
+            "INSERT OR IGNORE INTO cosmetics(code, title, description, price_stars) VALUES(?,?,?,?)",
+            (code, title, desc, stars),
+        )
+
+    await db.execute(
+        "INSERT INTO price_history(meme_id, price, ts) "
+        "SELECT m.id, m.price, CAST(strftime('%s','now') AS INTEGER) FROM memes m "
+        "WHERE NOT EXISTS (SELECT 1 FROM price_history h WHERE h.meme_id = m.id)"
+    )
+    await db.commit()
+
+
 async def init_db() -> None:
+    if config.TURSO_URL:
+        async with get_db() as db:
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    await db.execute(statement)
+            await _prepare(db)
+        return
+
     Path(config.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(config.DB_PATH) as db:
         await db.executescript(SCHEMA)
-
-        # миграция для баз, созданных до появления supply
-        try:
-            await db.execute("ALTER TABLE memes ADD COLUMN supply INTEGER NOT NULL DEFAULT 1000")
-        except Exception:  # noqa: BLE001 - колонка уже есть
-            pass
-
-        try:
-            await db.execute("ALTER TABLE memes ADD COLUMN creator_id INTEGER")
-        except Exception:  # noqa: BLE001 - колонка уже есть
-            pass
-
-        await db.execute("CREATE TABLE IF NOT EXISTS currency_drafts ("
-                         "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,"
-                         "ticker TEXT NOT NULL, title TEXT NOT NULL, emoji TEXT NOT NULL DEFAULT '🪙',"
-                         "description TEXT, status TEXT NOT NULL DEFAULT 'pending', meme_id INTEGER,"
-                         "created_at TEXT NOT NULL DEFAULT (datetime('now')))")
-
-        if config.SEED_MEMES:
-            for slug, title, emoji, theme, rarity, base in SEED_MEMES:
-                await db.execute(
-                    "INSERT OR IGNORE INTO memes(slug, title, emoji, theme, rarity, base_price, price, prev_price)"
-                    " VALUES(?,?,?,?,?,?,?,?)",
-                    (slug, title, emoji, theme, rarity, base, base, base),
-                )
-        for code, title, desc, stars in SEED_COSMETICS:
-            await db.execute(
-                "INSERT OR IGNORE INTO cosmetics(code, title, description, price_stars) VALUES(?,?,?,?)",
-                (code, title, desc, stars),
-            )
-
-        # стартовая точка для графиков у мемов без истории
-        await db.execute(
-            "INSERT INTO price_history(meme_id, price, ts) "
-            "SELECT m.id, m.price, CAST(strftime('%s','now') AS INTEGER) FROM memes m "
-            "WHERE NOT EXISTS (SELECT 1 FROM price_history h WHERE h.meme_id = m.id)"
-        )
+        await _prepare(db)
         await db.commit()
 
 
 @asynccontextmanager
 async def get_db():
+    if config.TURSO_URL:
+        client = TursoDB(config.TURSO_URL, config.TURSO_TOKEN)
+        try:
+            yield client
+        finally:
+            await client.close()
+        return
+
     db = await aiosqlite.connect(config.DB_PATH)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA journal_mode=WAL")
