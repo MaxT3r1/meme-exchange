@@ -317,7 +317,7 @@ function drawChart() {
   max += span * 0.1;
 
   const slot = plotW / candles.length;
-  const bodyW = Math.min(14, Math.max(2, slot * 0.6));
+  const bodyW = Math.min(18, Math.max(2, slot * 0.7));
   const xCenter = (i) => padL + slot * (i + 0.5);
   const y = (v) => padT + (1 - (v - min) / (max - min)) * plotH;
 

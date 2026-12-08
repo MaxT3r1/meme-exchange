@@ -210,19 +210,28 @@ async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(cu
     candles = []
     if raw:
         bucket = max(1, seconds // 40)
-        current = None
+        slots: dict[int, list[float]] = {}
         for point in raw:
             slot = (point["t"] // bucket) * bucket
-            if current is None or current["t"] != slot:
-                if current:
-                    candles.append(current)
-                current = {"t": slot, "o": point["p"], "h": point["p"], "l": point["p"], "c": point["p"]}
-            else:
-                current["c"] = point["p"]
-                current["h"] = max(current["h"], point["p"])
-                current["l"] = min(current["l"], point["p"])
-        if current:
-            candles.append(current)
+            slots.setdefault(slot, []).append(point["p"])
+
+        first_slot = min(slots)
+        end_slot = max(max(slots), (now // bucket) * bucket)
+        last_close = None
+        slot = first_slot
+        while slot <= end_slot:
+            prices = slots.get(slot)
+            if prices:
+                open_price = last_close if last_close is not None else prices[0]
+                close = prices[-1]
+                high = max(max(prices), open_price)
+                low = min(min(prices), open_price)
+                last_close = close
+                candles.append({"t": slot, "o": open_price, "h": high, "l": low, "c": close})
+            elif last_close is not None:
+                # пустой интервал: держим цену последней сделки, чтобы не было разрывов
+                candles.append({"t": slot, "o": last_close, "h": last_close, "l": last_close, "c": last_close})
+            slot += bucket
 
     points = raw
     if len(points) > 240:
