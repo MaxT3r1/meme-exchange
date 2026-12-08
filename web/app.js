@@ -47,6 +47,7 @@ let clickEarned = 0;
 let clickReward = 0.001;
 let clickerState = null;
 let lastClickAt = 0;
+let priceHistoryLocal = {};
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -132,7 +133,7 @@ function memeCard(m) {
       <div class="actions">
         <button class="btn buy" onclick="openTrade(${m.id}, 'buy')">Купить</button>
         <button class="btn sell" onclick="openTrade(${m.id}, 'sell')">Продать</button>
-        <button class="btn hype" onclick="doHype(${m.id})" title="Поднять в рекомендациях за ${hypeCost} DROSS">🔥</button>
+        <button class="btn hype" onclick="openHype(${m.id})" title="Хайп за ${hypeCost} DROSS">🔥</button>
       </div>
     </div>
   </div>`;
@@ -375,7 +376,7 @@ function detailHTML(d) {
     <div class="actions wide">
       <button class="btn buy" onclick="openTrade(${d.id}, 'buy')">Купить</button>
       <button class="btn sell" onclick="openTrade(${d.id}, 'sell')">Продать</button>
-      <button class="btn hype" onclick="doHype(${d.id})">🔥 Хайп · ${hypeCost}</button>
+      <button class="btn hype" onclick="openHype(${d.id})">🔥 Хайп · ${hypeCost}</button>
     </div>`;
 }
 
@@ -436,6 +437,8 @@ function drawChart() {
   const y = (v) => padT + (1 - (v - min) / (max - min)) * plotH;
 
   // горизонтальная сетка + цены
+  const spanForLabels = max - min;
+  const decimals = spanForLabels >= 1 ? 2 : spanForLabels >= 0.01 ? 4 : spanForLabels >= 0.0001 ? 6 : 8;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (let g = 0; g <= 4; g++) {
@@ -448,7 +451,7 @@ function drawChart() {
     ctx.lineTo(w - padR, yy);
     ctx.stroke();
     ctx.fillStyle = '#6f8f6f';
-    ctx.fillText(fmt(value), padL - 6, yy);
+    ctx.fillText(value.toFixed(decimals), padL - 6, yy);
   }
 
   // вертикальная сетка + время
@@ -841,21 +844,142 @@ async function confirmTrade() {
   } catch (e) { toast(e.message, true); }
 }
 
+/* ---------- hype modal ---------- */
+
+let hype = null;
+
+async function openHype(id) {
+  closeTrade();
+  try {
+    const d = await api(`/meme/${id}?period=1m`);
+    const max = unlimited
+      ? 1000000
+      : Math.min(1000000, Math.floor((me ? me.balance : 0) / hypeCost));
+
+    hype = {
+      id,
+      emoji: d.emoji,
+      has_icon: d.has_icon,
+      title: d.title,
+      current: d.hype,
+      amount: max > 0 ? 1 : 0,
+      max,
+    };
+    renderHype();
+  } catch (e) { toast(e.message, true); }
+}
+
+function closeHype() {
+  hype = null;
+  const el = document.getElementById('modal');
+  if (el) el.innerHTML = '';
+}
+
+function renderHype() {
+  const el = document.getElementById('modal');
+  if (!el) return;
+  if (!hype) { el.innerHTML = ''; return; }
+  const t = hype;
+
+  el.innerHTML = `<div class="modal-backdrop" onclick="closeHype()">
+    <div class="modal" onclick="event.stopPropagation()">
+      <div class="modal-head">
+        ${coinIcon({ id: t.id, emoji: t.emoji, has_icon: t.has_icon })}
+        <div class="grow">
+          <div class="title">${esc(t.title)}</div>
+          <div class="sub">Хайп · ${fmt(hypeCost)} DROSS/шт · сейчас ${fmt(t.current)}</div>
+        </div>
+        <button class="icon-btn" onclick="closeHype()">✕</button>
+      </div>
+
+      <div class="qty">
+        <button class="qty-btn" onclick="stepHype(-1)">−</button>
+        <input id="hype-qty" type="number" min="1" max="${Math.max(1, t.max)}" value="${t.amount}" oninput="updateHype()">
+        <button class="qty-btn" onclick="stepHype(1)">+</button>
+      </div>
+
+      <div class="quick">
+        <button onclick="setHypeQty(1)">1</button>
+        <button onclick="setHypeQty(10)">10</button>
+        <button onclick="setHypeQty(100)">100</button>
+        <button onclick="setHypeQty(${t.max})" ${t.max === 0 ? 'disabled' : ''}>Макс</button>
+      </div>
+
+      <div class="trade-total"><span>Итого</span><b id="hype-total">—</b></div>
+      <div class="sub" id="hype-hint"></div>
+      <button class="claim" id="hype-btn" onclick="confirmHype()">—</button>
+    </div>
+  </div>`;
+
+  updateHype();
+}
+
+function updateHype() {
+  const t = hype;
+  const input = document.getElementById('hype-qty');
+  const totalEl = document.getElementById('hype-total');
+  const btn = document.getElementById('hype-btn');
+  const hint = document.getElementById('hype-hint');
+  if (!t || !input || !totalEl || !btn || !hint) return;
+
+  if (t.max <= 0) {
+    t.amount = 0;
+    input.value = 0;
+    input.disabled = true;
+    totalEl.textContent = '0 DROSS';
+    btn.textContent = 'Недостаточно DROSS';
+    btn.disabled = true;
+    hint.textContent = `Баланс: ${unlimited ? '∞' : fmt(me ? me.balance : 0)} DROSS`;
+    return;
+  }
+
+  input.disabled = false;
+  let amount = parseInt(input.value, 10);
+  if (isNaN(amount)) amount = 1;
+  amount = Math.max(1, Math.min(amount, t.max));
+  t.amount = amount;
+  input.value = amount;
+
+  totalEl.textContent = `${fmt(hypeCost * amount)} DROSS`;
+  btn.disabled = false;
+  btn.textContent = `Хайпануть ${amount}`;
+  hint.textContent = `Баланс: ${unlimited ? '∞' : fmt(me ? me.balance : 0)} DROSS`;
+}
+
+function stepHype(delta) {
+  if (!hype || hype.max <= 0) return;
+  hype.amount = Math.max(1, Math.min(hype.amount + delta, hype.max));
+  const input = document.getElementById('hype-qty');
+  if (input) input.value = hype.amount;
+  updateHype();
+}
+
+function setHypeQty(value) {
+  if (!hype || hype.max <= 0) return;
+  const input = document.getElementById('hype-qty');
+  if (input) input.value = value;
+  updateHype();
+}
+
+async function confirmHype() {
+  const t = hype;
+  if (!t || t.max <= 0) return;
+
+  try {
+    const r = await api('/hype', { method: 'POST', body: JSON.stringify({ meme_id: t.id, amount: t.amount }) });
+    toast(`Хайп +${r.amount} 🔥`);
+    closeHype();
+    await loadMe();
+    await render();
+  } catch (e) { toast(e.message, true); }
+}
+
 /* ---------- actions ---------- */
 
 async function doClaim() {
   try {
     const r = await api('/claim', { method: 'POST' });
     toast(`+${fmt(r.amount)} DROSS · стрик ${r.streak}`);
-    await loadMe();
-    await render();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function doHype(id) {
-  try {
-    await api('/hype', { method: 'POST', body: JSON.stringify({ meme_id: id }) });
-    toast('Популярность +1 🔥');
     await loadMe();
     await render();
   } catch (e) { toast(e.message, true); }

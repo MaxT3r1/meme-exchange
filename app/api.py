@@ -552,9 +552,13 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
     return {"ok": True, "revenue": revenue, "fee": fee, "price": round(new_price, 6)}
 
 
+class HypeIn(BaseModel):
+    meme_id: int
+    amount: int = Field(default=1, ge=1, le=1_000_000)
+
+
 @app.post("/api/hype")
-async def hype(data: MemeIn, user: dict = Depends(current_user)) -> dict:
-    cost = config.HYPE_COST
+async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
         if not rows:
@@ -563,14 +567,28 @@ async def hype(data: MemeIn, user: dict = Depends(current_user)) -> dict:
 
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
         u = dict(rows[0])
-        if u["balance"] < cost:
+        unlimited = user["tg_id"] == config.OWNER_TG_ID
+
+        cost = config.HYPE_COST * data.amount
+        if not unlimited and u["balance"] < cost:
             raise HTTPException(status_code=400, detail="Не хватает DROSS на хайп")
 
-        await db.execute("UPDATE users SET balance=balance-?, xp=xp+5 WHERE id=?", (cost, u["id"]))
-        await db.execute("UPDATE memes SET hype=hype+1 WHERE id=?", (meme["id"],))
+        if unlimited:
+            await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 5, u["id"]))
+        else:
+            await db.execute(
+                "UPDATE users SET balance=ROUND(balance-?, 6), xp=xp+? WHERE id=?",
+                (cost, data.amount * 5, u["id"]),
+            )
+        await db.execute("UPDATE memes SET hype=hype+? WHERE id=?", (data.amount, meme["id"]))
         await db.commit()
 
-    return {"ok": True, "hype": meme["hype"] + 1, "cost": cost}
+    return {
+        "ok": True,
+        "amount": data.amount,
+        "hype": meme["hype"] + data.amount,
+        "cost": 0 if unlimited else cost,
+    }
 
 
 @app.get("/api/portfolio")
