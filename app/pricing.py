@@ -9,7 +9,7 @@ from .db import get_db
 
 
 def clamp(price: float, base_price: int) -> float:
-    return max(base_price * config.MIN_PRICE_MULT, min(base_price * config.MAX_PRICE_MULT, price))
+    return max(config.MIN_PRICE, min(base_price * config.MAX_PRICE_MULT, price))
 
 
 async def price_tick() -> None:

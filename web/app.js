@@ -34,7 +34,14 @@ let trade = null;
 let period = '1d';
 let lastDetail = null;
 
-const fmt = (n) => Math.round(n).toLocaleString('ru-RU');
+const fmt = (n) => {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  if (abs === 0) return '0';
+  if (abs >= 1000) return Math.round(v).toLocaleString('ru-RU');
+  if (abs >= 1) return Number(v.toFixed(2)).toLocaleString('ru-RU');
+  return v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+};
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 async function api(path, opts = {}) {

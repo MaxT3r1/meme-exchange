@@ -86,12 +86,12 @@ def meme_payload(row: dict, owned: int = 0) -> dict:
         "emoji": row["emoji"],
         "theme": row["theme"],
         "rarity": row["rarity"],
-        "price": round(row["price"], 2),
+        "price": round(row["price"], 6),
         "change": round(change, 2),
         "owned": owned,
         "circulating": row["circulating"],
         "hype": row["hype"],
-        "market_cap": round(row["price"] * row["circulating"]),
+        "market_cap": round(row["price"] * row["circulating"], 6),
     }
 
 
@@ -189,7 +189,7 @@ async def market(user: dict = Depends(current_user)) -> dict:
     trending = sorted([item for item in payloads if item["hype"] > 0], key=lambda item: item["hype"], reverse=True)[:3]
     return {
         "memes": payloads,
-        "market_cap": round(sum(r["price"] * r["circulating"] for r in rows)),
+        "market_cap": round(sum(r["price"] * r["circulating"] for r in rows), 6),
         "trending": trending,
     }
 
@@ -252,10 +252,10 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
                 last_close = close
                 candles.append({
                     "t": slot,
-                    "o": round(open_price, 2),
-                    "h": round(high, 2),
-                    "l": round(low, 2),
-                    "c": round(close, 2),
+                    "o": round(open_price, 6),
+                    "h": round(high, 6),
+                    "l": round(low, 6),
+                    "c": round(close, 6),
                 })
             elif last_close is not None:
                 candles.append({"t": slot, "o": last_close, "h": last_close, "l": last_close, "c": last_close})
@@ -271,13 +271,13 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "emoji": meme["emoji"],
         "theme": meme["theme"],
         "rarity": meme["rarity"],
-        "price": round(meme["price"], 2),
+        "price": round(meme["price"], 6),
         "change": round(change, 2),
         "supply": meme["supply"],
         "circulating": meme["circulating"],
-        "market_cap": round(meme["price"] * meme["circulating"]),
+        "market_cap": round(meme["price"] * meme["circulating"], 6),
         "owned": owned,
-        "value": round(owned * meme["price"], 2),
+        "value": round(owned * meme["price"], 6),
         "hype": meme["hype"],
         "candles": candles,
         "period": period,
@@ -296,7 +296,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         u = dict(rows[0])
         unlimited = user["tg_id"] == config.OWNER_TG_ID
 
-        cost = round(meme["price"] * data.amount)
+        cost = round(meme["price"] * data.amount, 6)
         if not unlimited and cost > u["balance"]:
             raise HTTPException(status_code=400, detail="Не хватает DROSS")
 
@@ -308,7 +308,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if unlimited:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
         else:
-            await db.execute("UPDATE users SET balance=balance-?, xp=xp+? WHERE id=?", (cost, data.amount * 10, u["id"]))
+            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6), xp=xp+? WHERE id=?", (cost, data.amount * 10, u["id"]))
         await db.execute(
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
             "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
@@ -335,7 +335,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         "ok": True,
         "cost": cost,
         "balance": u["balance"] if unlimited else u["balance"] - cost,
-        "price": round(new_price, 2),
+        "price": round(new_price, 6),
     }
 
 
@@ -357,12 +357,12 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
         gross = meme["price"] * data.amount
-        fee = round(gross * config.SELL_FEE)
-        revenue = round(gross) - fee
+        fee = round(gross * config.SELL_FEE, 6)
+        revenue = round(gross - fee, 6)
         left = holding["amount"] - data.amount
         new_price = max(
             meme["price"] * (1 - min(0.01 * data.amount, 0.15)),
-            meme["base_price"] * config.MIN_PRICE_MULT,
+            config.MIN_PRICE,
         )
 
         if left == 0:
@@ -372,11 +372,11 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
                 "UPDATE holdings SET amount=? WHERE user_id=? AND meme_id=?", (left, user["id"], meme["id"])
             )
 
-        await db.execute("UPDATE users SET balance=balance+?, xp=xp+? WHERE id=?", (revenue, data.amount * 5, user["id"]))
+        await db.execute("UPDATE users SET balance=ROUND(balance+?, 6), xp=xp+? WHERE id=?", (revenue, data.amount * 5, user["id"]))
         if fee > 0:
             owners = await db.execute_fetchall("SELECT id FROM users WHERE tg_id=?", (config.OWNER_TG_ID,))
             if owners:
-                await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (fee, owners[0]["id"]))
+                await db.execute("UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (fee, owners[0]["id"]))
             else:
                 await db.execute(
                     "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
@@ -397,7 +397,7 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         await db.commit()
 
     _invalidate_candles(meme["id"])
-    return {"ok": True, "revenue": revenue, "fee": fee, "price": round(new_price, 2)}
+    return {"ok": True, "revenue": revenue, "fee": fee, "price": round(new_price, 6)}
 
 
 @app.post("/api/hype")
@@ -447,9 +447,9 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
                 "theme": r["theme"],
                 "rarity": r["rarity"],
                 "amount": r["amount"],
-                "avg_price": round(r["avg_price"], 2),
-                "price": round(r["price"], 2),
-                "value": round(value, 2),
+                "avg_price": round(r["avg_price"], 6),
+                "price": round(r["price"], 6),
+                "value": round(value, 6),
             }
         )
 
@@ -457,10 +457,10 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
     return {
         "items": items,
         "balance": balance,
-        "total_value": round(total_value, 2),
-        "invested": round(invested, 2),
-        "profit": round(total_value - invested, 2),
-        "net_worth": round(balance + total_value, 2),
+        "total_value": round(total_value, 6),
+        "invested": round(invested, 6),
+        "profit": round(total_value - invested, 6),
+        "net_worth": round(balance + total_value, 6),
         "withdrawals": await withdrawals.list_withdrawals(user["id"]),
     }
 
@@ -600,7 +600,7 @@ async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user
     if not meme_id:
         if price:
             async with get_db() as db:
-                await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (price, user["id"]))
+                await db.execute("UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (price, user["id"]))
                 await db.commit()
         raise HTTPException(status_code=500, detail="Не удалось создать валюту")
 
