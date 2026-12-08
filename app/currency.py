@@ -42,8 +42,17 @@ async def finalize_draft(draft_id: int) -> int | None:
         if draft["status"] != "pending":
             return draft["meme_id"]
 
-        price = config.CREATE_BASE_PRICE
+        deposit = int(draft.get("deposit") or 0)
         supply = config.CREATE_SUPPLY
+
+        if deposit > 0:
+            price = max(deposit / supply, config.MIN_PRICE)
+            coins = min(supply, int(deposit / price))
+        else:
+            price = 1.0
+            coins = int(supply * config.CREATOR_SHARE)
+
+        base_price = max(price, config.MIN_PRICE)
         slug = f"user-{draft_id}"
         emoji = draft["emoji"] or "🪙"
 
@@ -51,20 +60,19 @@ async def finalize_draft(draft_id: int) -> int | None:
             "INSERT OR IGNORE INTO memes("
             "slug, title, emoji, theme, rarity, base_price, price, prev_price, supply, circulating, hype, creator_id"
             ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (slug, draft["title"], emoji, "user", "custom", price, price, price, supply, 0, 0, draft["user_id"]),
+            (slug, draft["title"], emoji, "user", "custom", base_price, price, price, supply, 0, 0, draft["user_id"]),
         )
 
         rows = await db.execute_fetchall("SELECT id FROM memes WHERE slug=?", (slug,))
         meme_id = rows[0]["id"]
 
-        share = int(supply * config.CREATOR_SHARE)
-        if share > 0:
+        if coins > 0:
             await db.execute(
                 "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
                 "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
-                (draft["user_id"], meme_id, share, price),
+                (draft["user_id"], meme_id, coins, price),
             )
-            await db.execute("UPDATE memes SET circulating=circulating+? WHERE id=?", (share, meme_id))
+            await db.execute("UPDATE memes SET circulating=circulating+? WHERE id=?", (coins, meme_id))
 
         await db.execute(
             "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",

@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS currency_drafts (
     title       TEXT NOT NULL,
     emoji       TEXT NOT NULL DEFAULT '🪙',
     description TEXT,
+    deposit     INTEGER NOT NULL DEFAULT 0,
     status      TEXT NOT NULL DEFAULT 'pending',
     meme_id     INTEGER,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
@@ -223,6 +224,7 @@ async def _prepare(db) -> None:
     for statement in (
         "ALTER TABLE memes ADD COLUMN supply INTEGER NOT NULL DEFAULT 1000",
         "ALTER TABLE memes ADD COLUMN creator_id INTEGER",
+        "ALTER TABLE currency_drafts ADD COLUMN deposit INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             await db.execute(statement)

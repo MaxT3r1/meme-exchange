@@ -36,7 +36,7 @@ SELL_FEE = float(os.getenv("SELL_FEE", "0.002"))
 WITHDRAW_MIN_STARS = int(os.getenv("WITHDRAW_MIN_STARS", "100"))
 WITHDRAW_FEE = float(os.getenv("WITHDRAW_FEE", "0.02"))
 CREATE_BASE_PRICE = int(os.getenv("CREATE_BASE_PRICE", "1"))
-CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "1000"))
+CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "10000000"))
 CREATOR_SHARE = float(os.getenv("CREATOR_SHARE", "0.1"))
 
 WEB_DIR = BASE_DIR / "web"
