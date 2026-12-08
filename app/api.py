@@ -97,7 +97,7 @@ def meme_payload(row: dict, owned: int = 0) -> dict:
 
 class TradeIn(BaseModel):
     meme_id: int
-    amount: int = Field(default=1, ge=1, le=10_000_000)
+    amount: int = Field(default=1, ge=1, le=1_000_000_000)
 
 
 class MemeIn(BaseModel):

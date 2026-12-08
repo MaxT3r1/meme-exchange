@@ -571,8 +571,8 @@ async function openTrade(id, side) {
   try {
     const d = await api(`/meme/${id}?period=1h`);
     const max = side === 'buy'
-      ? (unlimited ? 10000000 : Math.min(10000000, Math.floor((me ? me.balance : 0) / d.price)))
-      : Math.min(10000000, d.owned);
+      ? (unlimited ? 1000000000 : Math.min(1000000000, Math.floor((me ? me.balance : 0) / d.price)))
+      : Math.min(1000000000, d.owned);
 
     trade = {
       id,
@@ -619,10 +619,10 @@ function renderTrade() {
 
       <div class="quick">
         <button onclick="setQty(1)">1</button>
-        <button onclick="setQty(10)">10</button>
         <button onclick="setQty(1000)">1к</button>
-        <button onclick="setQty(10000)">10к</button>
-        <button onclick="setQty(${t.max})" ${t.max === 0 ? 'disabled' : ''}>Макс${t.max ? ' (' + fmt(t.max) + ')' : ''}</button>
+        <button onclick="setQty(100000)">100к</button>
+        <button onclick="setQty(1000000)">1М</button>
+        <button onclick="setQty(${t.max})" ${t.max === 0 ? 'disabled' : ''}>Макс</button>
       </div>
 
       <div class="trade-total">
