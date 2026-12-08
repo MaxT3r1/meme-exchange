@@ -6,11 +6,11 @@ from . import config
 
 
 def power_cost(level: int) -> float:
-    return round(level * 0.25, 2)
+    return round(level * 0.1, 2)
 
 
 def auto_cost(level: int) -> int:
-    return 5 * (level + 1)
+    return 10 * (level + 1)
 
 
 async def ensure(db, user_id: int) -> dict:

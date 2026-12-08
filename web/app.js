@@ -206,7 +206,7 @@ function withdrawHTML(d) {
       </label>
       <div class="trade-total"><span>Спишется</span><b id="w-total">—</b></div>
       <div class="sub" id="w-hint">Заявка уйдёт владельцу, он выплатит звёзды вручную.</div>
-      <button class="claim" onclick="submitWithdraw()">Вывести</button>
+      <button class="claim" id="withdraw-btn" onclick="submitWithdraw()">Вывести</button>
     </div>
     ${rows ? `<div class="board">${rows}</div>` : ''}`;
 }
@@ -255,8 +255,8 @@ function clickerHTML(d) {
       </div>
     </div>
 
-    <div class="section-title">Улучшения</div>
-    <div class="cards">
+    <div class="section-title center">Улучшения</div>
+    <div class="cards upgrades">
       <div class="card">
         <div class="row">
           <div class="grow">
