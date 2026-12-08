@@ -105,7 +105,9 @@ function marketHTML(memes, marketCap, trending) {
     </div>
     ${trend}
     <div class="section-title">Рынок <span>цены двигаются сами</span></div>
-    <div class="cards">${memes.map(memeCard).join('')}</div>`;
+    ${memes.length
+      ? `<div class="cards">${memes.map(memeCard).join('')}</div>`
+      : '<div class="empty">Пока ни одной валюты. Создай свою во вкладке «Создать».</div>'}`;
 }
 
 /* ---------- portfolio / top / style ---------- */

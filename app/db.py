@@ -140,12 +140,13 @@ async def init_db() -> None:
                          "description TEXT, status TEXT NOT NULL DEFAULT 'pending', meme_id INTEGER,"
                          "created_at TEXT NOT NULL DEFAULT (datetime('now')))")
 
-        for slug, title, emoji, theme, rarity, base in SEED_MEMES:
-            await db.execute(
-                "INSERT OR IGNORE INTO memes(slug, title, emoji, theme, rarity, base_price, price, prev_price)"
-                " VALUES(?,?,?,?,?,?,?,?)",
-                (slug, title, emoji, theme, rarity, base, base, base),
-            )
+        if config.SEED_MEMES:
+            for slug, title, emoji, theme, rarity, base in SEED_MEMES:
+                await db.execute(
+                    "INSERT OR IGNORE INTO memes(slug, title, emoji, theme, rarity, base_price, price, prev_price)"
+                    " VALUES(?,?,?,?,?,?,?,?)",
+                    (slug, title, emoji, theme, rarity, base, base, base),
+                )
         for code, title, desc, stars in SEED_COSMETICS:
             await db.execute(
                 "INSERT OR IGNORE INTO cosmetics(code, title, description, price_stars) VALUES(?,?,?,?)",
