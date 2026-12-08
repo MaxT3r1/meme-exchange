@@ -468,7 +468,7 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
 @app.get("/api/leaderboard")
 async def leaderboard(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
-        users = await db.execute_fetchall("SELECT id, first_name, username, balance FROM users")
+        users = await db.execute_fetchall("SELECT id, tg_id, first_name, username, balance FROM users")
         holdings = await db.execute_fetchall(
             "SELECT h.user_id, SUM(h.amount * m.price) AS value FROM holdings h "
             "JOIN memes m ON m.id = h.meme_id GROUP BY h.user_id"
@@ -477,6 +477,8 @@ async def leaderboard(user: dict = Depends(current_user)) -> dict:
     values = {row["user_id"]: row["value"] or 0 for row in holdings}
     board = []
     for row in users:
+        if row["tg_id"] == config.OWNER_TG_ID:
+            continue
         name = row["first_name"] or row["username"] or "Трейдер"
         board.append(
             {
