@@ -202,7 +202,7 @@ main {
   background: var(--panel2); border: 1px solid var(--line);
   border-radius: 8px; padding: 10px; outline: none; width: 100%;
 }
-#create-btn, #create-stars-btn, #withdraw-btn,
+#create-stars-btn, #withdraw-btn,
 #topup-btn, #tr-btn, #ct-btn {
   justify-self: center; width: min(420px, 100%);
 }

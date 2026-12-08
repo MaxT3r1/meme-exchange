@@ -46,8 +46,7 @@ WITHDRAW_FEE = float(os.getenv("WITHDRAW_FEE", "0"))
 CREATE_BASE_PRICE = int(os.getenv("CREATE_BASE_PRICE", "1"))
 CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "10000000"))
 CREATE_MIN_CAP = int(os.getenv("CREATE_MIN_CAP", "20000"))
-CREATE_DROSS_MIN = int(os.getenv("CREATE_DROSS_MIN", "50000"))
-CREATE_STARS_MIN_DEPOSIT = int(os.getenv("CREATE_STARS_MIN_DEPOSIT", "10000"))
+CREATE_STARS_CAP = int(os.getenv("CREATE_STARS_CAP", "10000"))
 CREATOR_SHARE = float(os.getenv("CREATOR_SHARE", "0.1"))
 
 WEB_DIR = BASE_DIR / "web"

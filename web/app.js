@@ -675,7 +675,8 @@ function onIconSelected(input) {
 }
 
 function createHTML() {
-  return `<div class="section-title">Своя валюта <span>депозит → цена</span></div>
+  const price = 10000 / 10000000;
+  return `<div class="section-title">Своя валюта <span>${currencyStars} ⭐</span></div>
     <div class="form">
       <label>Тикер (3–6, латиница или цифры)
         <input id="f-ticker" maxlength="6" placeholder="KEK" autocapitalize="characters" autocomplete="off">
@@ -690,38 +691,11 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <label>Депозит DROSS
-        <input id="f-deposit" type="number" min="10000" step="1000" value="50000" oninput="updateCreatePreview()">
-      </label>
-      <div class="trade-total"><span>Цена за монету</span><b id="create-price">—</b></div>
-      <div class="sub" id="create-hint"></div>
-      <button class="claim" id="create-btn" onclick="submitCurrencyDross()">Создать</button>
-      <button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за 250 ⭐</button>
+      <div class="trade-total"><span>Стартовая капитализация</span><b>10 000 DROSS</b></div>
+      <div class="sub">Цена ${fmt(price)} DROSS · тираж 10 000 000 · все монеты достаются тебе</div>
+      <button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>
     </div>
-    <div class="note">За DROSS — депозит от 50 000. За звёзды — 250 ⭐ + депозит от 10 000. Депозит становится твоими монетами.</div>`;
-}
-
-function updateCreatePreview() {
-  const input = document.getElementById('f-deposit');
-  const priceEl = document.getElementById('create-price');
-  const hint = document.getElementById('create-hint');
-  const drossBtn = document.getElementById('create-btn');
-  const starsBtn = document.getElementById('create-stars-btn');
-  if (!input || !priceEl || !hint || !drossBtn || !starsBtn) return;
-
-  const deposit = Math.max(0, parseInt(input.value, 10) || 0);
-  const price = Math.max(deposit / 10000000, 0.0001);
-  const coins = Math.min(10000000, Math.floor(deposit / price));
-
-  priceEl.textContent = `${fmt(price)} DROSS`;
-  hint.textContent = `Монет тебе: ${fmt(coins)} · капитализация: ${fmt(price * coins)} DROSS`;
-
-  drossBtn.disabled = deposit < 50000;
-  starsBtn.disabled = deposit < 10000;
-  drossBtn.textContent = ownerFree
-    ? `Создать бесплатно (депозит ${fmt(deposit)} DROSS)`
-    : `Создать за ${fmt(deposit)} DROSS`;
-  starsBtn.textContent = `Создать за ${currencyStars} ⭐ + ${fmt(deposit)} DROSS`;
+    <div class="note">Создание стоит ${currencyStars} ⭐. Стартовые 10 000 DROSS капитализации начисляются автоматически — отдельно покупать DROSS не нужно.</div>`;
 }
 
 function readCurrencyForm() {
@@ -729,17 +703,15 @@ function readCurrencyForm() {
   const title = document.getElementById('f-title').value.trim();
   const emoji = '🪙';
   const description = document.getElementById('f-desc').value.trim();
-  const deposit = parseInt(document.getElementById('f-deposit').value, 10) || 0;
 
   if (!/^[A-Z0-9]{3,6}$/.test(ticker)) { toast('Тикер: 3–6 латиницей или цифрами', true); return null; }
   if (title.length < 2) { toast('Название минимум 2 символа', true); return null; }
-  return { ticker, title, emoji, description, deposit, icon: createIconData };
+  return { ticker, title, emoji, description, icon: createIconData };
 }
 
 async function submitCurrency() {
   const form = readCurrencyForm();
   if (!form) return;
-  if (form.deposit < 10000) return toast('Минимум 10 000 DROSS депозита', true);
 
   try {
     const d = await api('/currency/draft', { method: 'POST', body: JSON.stringify(form) });
@@ -755,7 +727,7 @@ async function submitCurrency() {
           waitDraft(d.draft_id);
         } else if (status === 'cancelled' || status === 'failed') {
           cancelDraft();
-          toast('Оплата отменена, депозит возвращён', true);
+          toast('Оплата отменена', true);
         }
       });
     } else {
@@ -763,21 +735,6 @@ async function submitCurrency() {
       toast('Открой счёт для оплаты');
       waitDraft(d.draft_id);
     }
-  } catch (e) { toast(e.message, true); }
-}
-
-async function submitCurrencyDross() {
-  const form = readCurrencyForm();
-  if (!form) return;
-  if (form.deposit < 50000) return toast('Минимум 50 000 DROSS депозита', true);
-
-  try {
-    const r = await api('/currency/create-dross', { method: 'POST', body: JSON.stringify(form) });
-    toast('Валюта создана!');
-    await loadMe();
-    detailId = r.meme_id;
-    period = '1d';
-    await render();
   } catch (e) { toast(e.message, true); }
 }
 
@@ -837,7 +794,6 @@ async function render() {
   } else if (tab === 'create') {
     createIconData = '';
     view.innerHTML = createHTML();
-    updateCreatePreview();
   } else if (tab === 'clicker') {
     clickerState = await api('/clicker');
     view.innerHTML = clickerHTML(clickerState);

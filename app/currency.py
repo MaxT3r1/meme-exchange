@@ -44,7 +44,7 @@ async def finalize_draft(draft_id: int) -> int | None:
 
         deposit = int(draft.get("deposit") or 0)
         if deposit <= 0:
-            deposit = config.CREATE_MIN_CAP
+            deposit = config.CREATE_STARS_CAP
 
         supply = config.CREATE_SUPPLY
         price = max(deposit / supply, config.MIN_PRICE)
@@ -63,6 +63,13 @@ async def finalize_draft(draft_id: int) -> int | None:
 
         rows = await db.execute_fetchall("SELECT id FROM memes WHERE slug=?", (slug,))
         meme_id = rows[0]["id"]
+
+        icon_data = draft.get("icon")
+        if icon_data:
+            await db.execute(
+                "INSERT OR REPLACE INTO meme_icons(meme_id, mime, data) VALUES(?,?,?)",
+                (meme_id, "image/webp", icon_data),
+            )
 
         if coins > 0:
             await db.execute(
