@@ -136,6 +136,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "currency_stars": config.CURRENCY_STARS,
         "currency_dross_price": config.CURRENCY_DROSS_PRICE,
         "dross_per_star": config.DROSS_PER_STAR,
+        "sell_fee": config.SELL_FEE,
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
     }
 
@@ -307,7 +308,9 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if holding["amount"] < data.amount:
             raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
-        revenue = round(meme["price"] * data.amount * 0.97)
+        gross = meme["price"] * data.amount
+        fee = round(gross * config.SELL_FEE)
+        revenue = round(gross) - fee
         left = holding["amount"] - data.amount
         new_price = max(meme["price"] * (1 - min(0.01 * data.amount, 0.15)), meme["base_price"] * 0.2)
 
@@ -319,6 +322,15 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             )
 
         await db.execute("UPDATE users SET balance=balance+?, xp=xp+? WHERE id=?", (revenue, data.amount * 5, user["id"]))
+        if fee > 0:
+            owners = await db.execute_fetchall("SELECT id FROM users WHERE tg_id=?", (config.OWNER_TG_ID,))
+            if owners:
+                await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (fee, owners[0]["id"]))
+            else:
+                await db.execute(
+                    "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
+                    (config.OWNER_TG_ID, None, "Владелец", fee),
+                )
         await db.execute(
             "UPDATE memes SET price=?, circulating=MAX(0, circulating-?) WHERE id=?",
             (new_price, data.amount, meme["id"]),
@@ -333,7 +345,7 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         )
         await db.commit()
 
-    return {"ok": True, "revenue": revenue, "price": round(new_price, 2)}
+    return {"ok": True, "revenue": revenue, "fee": fee, "price": round(new_price, 2)}
 
 
 @app.post("/api/hype")

@@ -24,6 +24,7 @@ let currencyStars = 250;
 let currencyDross = 5000;
 let ownerFree = false;
 let drossPerStar = 100;
+let sellFee = 0.002;
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -58,6 +59,7 @@ async function loadMe() {
   currencyDross = me.currency_dross_price || 5000;
   ownerFree = !!me.owner_free;
   drossPerStar = me.dross_per_star || 100;
+  sellFee = me.sell_fee ?? 0.002;
   document.getElementById('balance').textContent = fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -574,14 +576,14 @@ function updateTrade() {
 
   const total = t.side === 'buy'
     ? Math.round(t.price * amount)
-    : Math.round(t.price * amount * 0.97);
+    : Math.round(t.price * amount * (1 - sellFee));
 
   totalEl.textContent = `${fmt(total)} DROSS`;
   btn.disabled = false;
   btn.textContent = `${t.side === 'buy' ? 'Купить' : 'Продать'} ${amount}`;
   hint.textContent = t.side === 'buy'
     ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
-    : `У тебя: ${t.owned} шт · комиссия 3%`;
+    : `У тебя: ${t.owned} шт · комиссия ${(sellFee * 100).toFixed(1)}% владельцу`;
 }
 
 function stepQty(delta) {
