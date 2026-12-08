@@ -916,6 +916,44 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
     }
 
 
+@app.post("/api/currency/create-free")
+async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Бесплатное создание доступно только владельцу")
+
+    ticker, title, emoji, description = parse_draft(data)
+    icon_data = prepare_icon(data.icon)
+    deposit = config.CREATE_STARS_CAP
+
+    async with get_db() as db:
+        await expire_stale_drafts(db, user)
+
+        existing = await db.execute_fetchall(
+            "SELECT id FROM currency_drafts WHERE user_id=? AND status='pending'", (user["id"],)
+        )
+        if existing:
+            raise HTTPException(status_code=400, detail="У тебя уже есть незавершённое создание")
+
+        cursor = await db.execute(
+            "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description, deposit, icon)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (user["id"], ticker, title, emoji, description, deposit, icon_data),
+        )
+        draft_id = cursor.lastrowid
+        await db.commit()
+
+    meme_id = await currency.finalize_draft(draft_id)
+    if not meme_id:
+        raise HTTPException(status_code=500, detail="Не удалось создать валюту")
+
+    return {
+        "ok": True,
+        "meme_id": meme_id,
+        "deposit": deposit,
+        "price": round(max(deposit / config.CREATE_SUPPLY, config.MIN_PRICE), 6),
+    }
+
+
 @app.post("/api/withdraw")
 async def withdraw_dross(data: WithdrawIn, user: dict = Depends(current_user)) -> dict:
     try:

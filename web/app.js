@@ -676,7 +676,14 @@ function onIconSelected(input) {
 
 function createHTML() {
   const price = 10000 / 10000000;
-  return `<div class="section-title">Своя валюта <span>${currencyStars} ⭐</span></div>
+  const action = ownerFree
+    ? '<button class="claim" id="create-free-btn" onclick="submitFreeCurrency()">Создать бесплатно (владелец)</button>'
+    : `<button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>`;
+  const note = ownerFree
+    ? 'Ты владелец — создание бесплатное. Стартовые 10 000 DROSS капитализации начисляются автоматически.'
+    : `Создание стоит ${currencyStars} ⭐. Стартовые 10 000 DROSS капитализации начисляются автоматически — отдельно покупать DROSS не нужно.`;
+
+  return `<div class="section-title">Своя валюта <span>${ownerFree ? 'бесплатно' : `${currencyStars} ⭐`}</span></div>
     <div class="form">
       <label>Тикер (3–6, латиница или цифры)
         <input id="f-ticker" maxlength="6" placeholder="KEK" autocapitalize="characters" autocomplete="off">
@@ -693,9 +700,9 @@ function createHTML() {
       </label>
       <div class="trade-total"><span>Стартовая капитализация</span><b>10 000 DROSS</b></div>
       <div class="sub">Цена ${fmt(price)} DROSS · тираж 10 000 000 · все монеты достаются тебе</div>
-      <button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>
+      ${action}
     </div>
-    <div class="note">Создание стоит ${currencyStars} ⭐. Стартовые 10 000 DROSS капитализации начисляются автоматически — отдельно покупать DROSS не нужно.</div>`;
+    <div class="note">${note}</div>`;
 }
 
 function readCurrencyForm() {
@@ -735,6 +742,20 @@ async function submitCurrency() {
       toast('Открой счёт для оплаты');
       waitDraft(d.draft_id);
     }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function submitFreeCurrency() {
+  const form = readCurrencyForm();
+  if (!form) return;
+
+  try {
+    const r = await api('/currency/create-free', { method: 'POST', body: JSON.stringify(form) });
+    toast('Валюта создана!');
+    await loadMe();
+    detailId = r.meme_id;
+    period = '1d';
+    await render();
   } catch (e) { toast(e.message, true); }
 }
 
