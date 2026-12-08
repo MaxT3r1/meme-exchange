@@ -370,3 +370,17 @@ main {
 @media (min-width: 1500px) {
   :root { --page: 1400px; }
 }
+.form label.check {
+  display: flex; align-items: flex-start; gap: 8px;
+  text-transform: none; letter-spacing: 0; font-size: 11px;
+  color: var(--dim); line-height: 1.45; cursor: pointer;
+}
+.form label.check input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: #6bff6b; }
+.form label.check a { color: var(--green-dim); }
+
+.legal {
+  max-width: 760px; margin: 18px auto 0; padding: 0 16px 8px;
+  text-align: center; font-size: 11px; color: var(--dim); line-height: 1.6;
+}
+.legal a { color: var(--dim); }
+.note a { color: var(--green-dim); }

@@ -117,6 +117,7 @@ async def cmd_start(message: Message) -> None:
         "💀 <b>МЕМ-БИРЖА</b>\n\n"
         "Мемы — это активы. Покупай, продавай, хайпуй и собирай редкие экземпляры.\n\n"
         "Валюта — <b>DROSS</b>. Заходи каждый день за бонусом и держи стрик.\n\n"
+        "Это игра: DROSS и мем-коины — внутриигровые предметы без денежной стоимости.\n\n"
         "💱 Курс: 1 ⭐ = <b>{rate}</b> DROSS\n"
         "Пополнить от 1000 DROSS: /buy".format(rate=config.DROSS_PER_STAR),
         reply_markup=main_keyboard(),
@@ -127,11 +128,59 @@ async def cmd_start(message: Message) -> None:
 @dp.message(Command("rate"))
 async def cmd_rate(message: Message) -> None:
     await message.answer(
-        f"💱 <b>Курс покупки</b>: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n"
-        f"<b>Вывод</b>: 1 ⭐ = {config.WITHDRAW_RATE} DROSS\n\n"
-        "Пополнить без комиссии: /buy",
+        f"💱 <b>Курс покупки</b>: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n\n"
+        "DROSS — внутриигровая валюта. Вывод в звёзды или деньги не предусмотрен.\n"
+        "Пополнить: /buy",
         parse_mode="HTML",
     )
+
+
+@dp.message(Command("terms"))
+async def cmd_terms(message: Message) -> None:
+    url = f"{config.WEBAPP_URL}/terms"
+    await message.answer(
+        "📄 <b>Условия использования</b>\n\n"
+        "Коротко: это игра. DROSS и мем-коины не являются криптовалютой, "
+        "инвестицией или деньгами и не имеют денежной стоимости. "
+        "Покупки за Telegram Stars — цифровые товары.\n\n"
+        f"Полный текст: {url}",
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+    )
+
+
+@dp.message(Command("privacy"))
+async def cmd_privacy(message: Message) -> None:
+    url = f"{config.WEBAPP_URL}/privacy"
+    await message.answer(
+        "🔒 <b>Конфиденциальность</b>\n\n"
+        "Мы храним Telegram ID, имя, игровую статистику и идентификаторы платежей. "
+        "Не продаём данные и не используем рекламные трекеры.\n\n"
+        f"Подробнее: {url}",
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+    )
+
+
+@dp.message(Command("paysupport"))
+async def cmd_paysupport(message: Message) -> None:
+    who = message.from_user
+    await message.answer(
+        "💳 <b>Поддержка по платежам</b>\n\n"
+        "Опиши проблему: когда была оплата, сколько звёзд и что не пришло. "
+        f"Напиши: {config.SUPPORT_CONTACT}\n\n"
+        "Telegram не решает споры по покупкам внутри сервиса — помогаем мы.",
+        parse_mode="HTML",
+    )
+    try:
+        name = who.first_name or "Игрок"
+        username = f" (@{who.username})" if who.username else ""
+        await message.bot.send_message(
+            config.OWNER_TG_ID,
+            f"💳 Запрос в /paysupport от {name}{username} (id {who.id}). Проверь платежи.",
+        )
+    except Exception:  # noqa: BLE001 - уведомление не критично
+        pass
 
 
 async def ask_amount(message: Message, state: FSMContext) -> None:
@@ -447,6 +496,9 @@ async def start_bot() -> None:
                 BotCommand(command="start", description="Открыть мем-биржу"),
                 BotCommand(command="rate", description="Курс DROSS к Stars"),
                 BotCommand(command="buy", description="Пополнить DROSS"),
+                BotCommand(command="terms", description="Условия использования"),
+                BotCommand(command="privacy", description="Конфиденциальность"),
+                BotCommand(command="paysupport", description="Поддержка по платежам"),
             ]
         )
     except Exception:  # noqa: BLE001 - команды не критичны для работы

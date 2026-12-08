@@ -166,6 +166,7 @@ class CoinTransferIn(BaseModel):
 
 class TopupIn(BaseModel):
     dross: int = Field(ge=1000, le=100_000_000)
+    terms: bool = False
 
 
 class DraftIn(BaseModel):
@@ -175,6 +176,7 @@ class DraftIn(BaseModel):
     description: str = ""
     deposit: int = 0
     icon: str = ""
+    terms: bool = False
 
 
 def parse_draft(data: DraftIn) -> tuple[str, str, str, str]:
@@ -216,6 +218,8 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "currency_stars": config.CURRENCY_STARS,
         "dross_per_star": config.DROSS_PER_STAR,
         "withdraw_rate": config.WITHDRAW_RATE,
+        "withdrawals_enabled": config.WITHDRAWALS_ENABLED,
+        "support_contact": config.SUPPORT_CONTACT,
         "sell_fee": config.SELL_FEE,
         "withdraw_min_stars": config.WITHDRAW_MIN_STARS,
         "withdraw_fee": config.WITHDRAW_FEE,
@@ -793,6 +797,8 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
 
 @app.post("/api/wallet/topup")
 async def wallet_topup(data: TopupIn, user: dict = Depends(current_user)) -> dict:
+    if not data.terms:
+        raise HTTPException(status_code=400, detail="Сначала прими условия использования")
     try:
         invoice_url = await payments.create_dross_invoice(data.dross)
     except Exception as exc:  # noqa: BLE001
@@ -959,6 +965,8 @@ async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
 
 @app.post("/api/currency/draft")
 async def currency_draft(data: DraftIn, user: dict = Depends(current_user)) -> dict:
+    if not data.terms:
+        raise HTTPException(status_code=400, detail="Сначала прими условия использования")
     ticker, title, emoji, description = parse_draft(data)
     icon_data = prepare_icon(data.icon)
     deposit = config.CREATE_STARS_CAP
@@ -1072,6 +1080,11 @@ async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)
 @app.post("/api/withdraw")
 @money_operation
 async def withdraw_dross(data: WithdrawIn, user: dict = Depends(current_user)) -> dict:
+    if not config.WITHDRAWALS_ENABLED:
+        raise HTTPException(
+            status_code=403,
+            detail="Вывод в звёзды отключён: DROSS — внутриигровая валюта без денежной стоимости",
+        )
     try:
         request = await withdrawals.create_withdrawal(user["id"], data.stars)
     except ValueError as exc:
@@ -1093,6 +1106,16 @@ app.mount("/static", StaticFiles(directory=str(config.WEB_DIR)), name="static")
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(config.WEB_DIR / "index.html")
+
+
+@app.get("/terms")
+async def terms_page() -> FileResponse:
+    return FileResponse(config.WEB_DIR / "terms.html")
+
+
+@app.get("/privacy")
+async def privacy_page() -> FileResponse:
+    return FileResponse(config.WEB_DIR / "privacy.html")
 
 
 @app.get("/health")

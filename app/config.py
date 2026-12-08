@@ -44,6 +44,10 @@ DROSS_PER_STAR = int(os.getenv("DROSS_PER_STAR", "100"))
 WITHDRAW_RATE = int(os.getenv("WITHDRAW_RATE", "150"))
 SELL_FEE = float(os.getenv("SELL_FEE", "0.002"))
 WITHDRAW_MIN_STARS = int(os.getenv("WITHDRAW_MIN_STARS", "100"))
+# Вывод DROSS в звёзды отключён по умолчанию: Telegram не поддерживает
+# прямые выплаты Stars пользователям, а конвертация в деньги повышает риск бана.
+WITHDRAWALS_ENABLED = os.getenv("WITHDRAWALS_ENABLED", "0") == "1"
+SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@MaxT3r1").strip()
 WITHDRAW_FEE = float(os.getenv("WITHDRAW_FEE", "0"))
 CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "10000000"))
 CREATE_STARS_CAP = int(os.getenv("CREATE_STARS_CAP", "10000"))

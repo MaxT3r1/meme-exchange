@@ -36,6 +36,8 @@ let currencyStars = 250;
 let ownerFree = false;
 let drossPerStar = 1000;
 let withdrawRate = 1500;
+let withdrawalsEnabled = false;
+let supportContact = '@MaxT3r1';
 let sellFee = 0.002;
 let withdrawMin = 100;
 let withdrawFee = 0.02;
@@ -95,6 +97,8 @@ async function loadMe() {
   ownerFree = !!me.owner_free;
   drossPerStar = me.dross_per_star || 1000;
   withdrawRate = me.withdraw_rate || 1500;
+  withdrawalsEnabled = !!me.withdrawals_enabled;
+  supportContact = me.support_contact || '@MaxT3r1';
   sellFee = me.sell_fee ?? 0.002;
   withdrawMin = me.withdraw_min_stars || 100;
   withdrawFee = me.withdraw_fee ?? 0.02;
@@ -146,10 +150,10 @@ function marketHTML(memes, marketCap, trending) {
 
   return `${claimBlock()}
     <div class="market-bar">
-      <span>Капитализация рынка</span>
+      <span>Объём рынка</span>
       <b>${fmt(marketCap)} DROSS</b>
     </div>
-    <div class="rate-line">💱 1 ⭐ = ${fmt(drossPerStar)} DROSS · вывод ${fmt(withdrawRate)} · /buy</div>
+    <div class="rate-line">💱 1 ⭐ = ${fmt(drossPerStar)} DROSS · /buy</div>
     ${trend}
     <div class="section-title">Рынок <span>цены двигаются сами</span></div>
     ${memes.length
@@ -185,8 +189,14 @@ function portfolioHTML(d) {
     </div>
     <div class="section-title">Портфель</div>
     <div class="cards">${items}</div>
-    ${withdrawHTML(d)}
+    ${withdrawalsEnabled ? withdrawHTML(d) : complianceNote()}
     ${walletHTML(d)}`;
+}
+
+function complianceNote() {
+  return `<div class="note">DROSS и мем-коины — внутриигровые предметы без денежной стоимости.
+    Это не криптовалюта и не инвестиция. Вывод в звёзды или деньги не предусмотрен.
+    <a href="/terms" target="_blank">Условия</a> · <a href="/privacy" target="_blank">Конфиденциальность</a></div>`;
 }
 
 function walletHTML(d) {
@@ -211,6 +221,8 @@ function walletHTML(d) {
         <input id="topup-dross" type="number" min="1000" step="1000" value="1000" oninput="updateTopupHint()">
       </label>
       <div class="trade-total"><span>К оплате</span><b id="topup-stars">—</b></div>
+      <label class="check"><input id="topup-terms" type="checkbox">
+        Я принимаю <a href="/terms" target="_blank">условия</a>: DROSS — внутриигровой предмет без денежной стоимости</label>
       <button class="claim" id="topup-btn" onclick="submitTopup()">Пополнить</button>
     </div>
 
@@ -260,9 +272,11 @@ async function submitTopup() {
   if (!input) return;
   const dross = parseInt(input.value, 10);
   if (!dross || dross < 1000) return toast('Минимум 1000 DROSS', true);
+  const terms = !!document.getElementById('topup-terms')?.checked;
+  if (!terms) return toast('Прими условия использования', true);
 
   try {
-    const d = await api('/wallet/topup', { method: 'POST', body: JSON.stringify({ dross }) });
+    const d = await api('/wallet/topup', { method: 'POST', body: JSON.stringify({ dross, terms }) });
 
     if (tg && typeof tg.openInvoice === 'function') {
       tg.openInvoice(d.invoice_url, (status) => {
@@ -494,7 +508,7 @@ function detailHTML(d) {
     <canvas id="chart" class="chart"></canvas>
 
     <div class="summary">
-      <div><span>Капитализация</span><b>${fmt(d.market_cap)}</b></div>
+      <div><span>Объём рынка</span><b>${fmt(d.market_cap)}</b></div>
       <div><span>В обороте</span><b>${fmt(d.circulating)}</b></div>
       <div><span>У тебя</span><b>${d.owned} шт</b></div>
       <div><span>Хайп</span><b>🔥 ${d.hype}</b></div>
@@ -678,8 +692,8 @@ function createHTML() {
     ? '<button class="claim" id="create-free-btn" onclick="submitFreeCurrency()">Создать бесплатно (владелец)</button>'
     : `<button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>`;
   const note = ownerFree
-    ? 'Ты владелец — создание бесплатное. Стартовые 10 000 DROSS капитализации начисляются автоматически.'
-    : `Создание стоит ${currencyStars} ⭐. Стартовые 10 000 DROSS капитализации начисляются автоматически — отдельно покупать DROSS не нужно.`;
+    ? 'Ты владелец — создание бесплатное. Стартовые 10 000 DROSS объёма рынка начисляются автоматически.'
+    : `Создание стоит ${currencyStars} ⭐. Стартовые 10 000 DROSS объёма рынка начисляются автоматически — отдельно покупать DROSS не нужно.`;
 
   return `<div class="section-title">Своя валюта <span>${ownerFree ? 'бесплатно' : `${currencyStars} ⭐`}</span></div>
     <div class="form">
@@ -696,11 +710,13 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <div class="trade-total"><span>Стартовая капитализация</span><b>10 000 DROSS</b></div>
+      <div class="trade-total"><span>Стартовый объём рынка</span><b>10 000 DROSS</b></div>
       <div class="sub">Цена ${fmt(price)} DROSS · тираж 10 000 000 · все монеты достаются тебе</div>
+      <label class="check"><input id="f-terms" type="checkbox">
+        Я принимаю <a href="/terms" target="_blank">условия</a>: мем-коины не имеют денежной стоимости</label>
       ${action}
     </div>
-    <div class="note">${note}</div>`;
+    <div class="note">${note} Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.</div>`;
 }
 
 function readCurrencyForm() {
@@ -711,12 +727,14 @@ function readCurrencyForm() {
 
   if (!/^[A-Z0-9]{3,6}$/.test(ticker)) { toast('Тикер: 3–6 латиницей или цифрами', true); return null; }
   if (title.length < 2) { toast('Название минимум 2 символа', true); return null; }
-  return { ticker, title, emoji, description, icon: createIconData };
+  const terms = !!document.getElementById('f-terms')?.checked;
+  return { ticker, title, emoji, description, icon: createIconData, terms };
 }
 
 async function submitCurrency() {
   const form = readCurrencyForm();
   if (!form) return;
+  if (!form.terms) return toast('Прими условия использования', true);
 
   try {
     const d = await api('/currency/draft', { method: 'POST', body: JSON.stringify(form) });
