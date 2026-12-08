@@ -4,6 +4,7 @@ import math
 
 from . import config
 from .db import get_db
+from .money import from_micro, to_micro
 
 
 async def create_withdrawal(user_id: int, stars: int) -> dict:
@@ -14,11 +15,12 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
     base = stars * config.WITHDRAW_RATE
     fee = math.ceil(base * config.WITHDRAW_FEE)
     total = base + fee
+    total_micro = to_micro(total)
 
     async with get_db() as db:
         cursor = await db.execute(
             "UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
-            (total, user_id, total),
+            (total_micro, user_id, total_micro),
         )
         if cursor.rowcount != 1:
             raise ValueError(f"Нужно {total} DROSS с комиссией")
@@ -32,7 +34,7 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
             await db.commit()
         except Exception:  # noqa: BLE001 - возвращаем DROSS, если заявка не создалась
             await db.execute(
-                "UPDATE users SET balance=balance+? WHERE id=?", (total, user_id)
+                "UPDATE users SET balance=balance+? WHERE id=?", (total_micro, user_id)
             )
             await db.commit()
             raise
@@ -43,7 +45,7 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
         "stars": stars,
         "dross": total,
         "fee": fee,
-        "balance": rows[0]["balance"],
+        "balance": from_micro(rows[0]["balance"]),
     }
 
 
@@ -74,7 +76,8 @@ async def set_status(withdrawal_id: int, status: str) -> dict | None:
             return item
         if status == "rejected":
             await db.execute(
-                "UPDATE users SET balance=balance+? WHERE id=?", (item["dross"], item["user_id"])
+                "UPDATE users SET balance=balance+? WHERE id=?",
+                (to_micro(item["dross"]), item["user_id"]),
             )
         await db.commit()
 

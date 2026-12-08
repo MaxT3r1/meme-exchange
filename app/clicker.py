@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 
 from . import config
+from .money import to_micro
 
 _click_times: dict[int, list[float]] = {}
 
@@ -84,17 +85,25 @@ async def reset_daily(db, row: dict) -> None:
 async def accrue(db, row: dict) -> None:
     """Начисляет пассивный доход за время с прошлого запроса (не больше 8 часов)."""
     now = int(time.time())
-    last = int(row.get("last_tick") or now)
+    last = int(row.get("last_tick") or 0)
     auto = int(row.get("auto") or 0)
 
-    if auto > 0:
+    if auto > 0 and last > 0:
         elapsed = min(max(now - last, 0), config.AUTO_MAX_HOURS * 3600)
         if elapsed > 0:
-            amount = auto * config.CLICK_REWARD * elapsed
-            await db.execute(
-                "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
-                (amount, row["user_id"]),
+            cursor = await db.execute(
+                "UPDATE clickers SET last_tick=? WHERE user_id=? AND last_tick=?",
+                (now, row["user_id"], last),
             )
+            if cursor.rowcount == 1:
+                amount_micro = to_micro(auto * config.CLICK_REWARD * elapsed)
+                if amount_micro > 0:
+                    await db.execute(
+                        "UPDATE users SET balance=balance+? WHERE id=?",
+                        (amount_micro, row["user_id"]),
+                    )
+                await db.commit()
+                return
 
     await db.execute("UPDATE clickers SET last_tick=? WHERE user_id=?", (now, row["user_id"]))
     await db.commit()

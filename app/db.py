@@ -274,6 +274,23 @@ async def _prepare(db) -> None:
         except Exception:  # noqa: BLE001 - колонка уже есть
             pass
 
+    # Однократный перевод балансов из DROSS в целые микро-DROSS.
+    # UPDATE выполняется триггером в той же транзакции, что и INSERT флага,
+    # поэтому повторный запуск не удвоит балансы.
+    await db.execute(
+        "CREATE TABLE IF NOT EXISTS money_migrations(name TEXT PRIMARY KEY)"
+    )
+    await db.execute(
+        "CREATE TRIGGER IF NOT EXISTS migrate_micro_v1 AFTER INSERT ON money_migrations"
+        " WHEN NEW.name='micro_v1' BEGIN"
+        " UPDATE users SET balance = CAST(ROUND(balance * 1000000) AS INTEGER);"
+        " END"
+    )
+    try:
+        await db.execute("INSERT INTO money_migrations(name) VALUES('micro_v1')")
+    except Exception:  # noqa: BLE001 - миграция уже применена
+        pass
+
     if config.SEED_MEMES:
         for slug, title, emoji, theme, rarity, base in SEED_MEMES:
             await db.execute(

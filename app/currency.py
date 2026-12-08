@@ -5,7 +5,7 @@ import time
 
 from . import config
 from .db import get_db
-from .money import money_operation
+from .money import from_micro, money_operation, to_micro
 
 TICKER_RE = re.compile(r"^[A-Z0-9]{3,6}$")
 
@@ -92,19 +92,20 @@ async def finalize_draft(draft_id: int) -> int | None:
 
 
 @money_operation
-async def credit_dross(tg_id: int, amount: int, username: str | None = None, first_name: str | None = None) -> int:
+async def credit_dross(tg_id: int, amount: int, username: str | None = None, first_name: str | None = None) -> float:
     """Зачисляет DROSS пользователю по его Telegram id (создаёт, если ещё нет)."""
+    amount_micro = to_micro(amount)
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
         if rows:
             user_id = rows[0]["id"]
-            await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (amount, user_id))
+            await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (amount_micro, user_id))
         else:
             cursor = await db.execute(
                 "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
-                (tg_id, username, first_name or "Трейдер", config.START_BALANCE + amount),
+                (tg_id, username, first_name or "Трейдер", to_micro(config.START_BALANCE) + amount_micro),
             )
             user_id = cursor.lastrowid
         await db.commit()
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
-        return int(rows[0]["balance"])
+        return from_micro(rows[0]["balance"])
