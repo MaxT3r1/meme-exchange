@@ -27,6 +27,7 @@ let drossPerStar = 100;
 let sellFee = 0.002;
 let withdrawMin = 100;
 let withdrawFee = 0.02;
+let unlimited = false;
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -64,7 +65,8 @@ async function loadMe() {
   sellFee = me.sell_fee ?? 0.002;
   withdrawMin = me.withdraw_min_stars || 100;
   withdrawFee = me.withdraw_fee ?? 0.02;
-  document.getElementById('balance').textContent = fmt(me.balance);
+  unlimited = !!me.unlimited;
+  document.getElementById('balance').textContent = unlimited ? '∞' : fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
 }
@@ -142,7 +144,7 @@ function portfolioHTML(d) {
 
   const profitUp = d.profit >= 0;
   return `<div class="summary">
-      <div><span>Баланс</span><b>${fmt(d.balance)}</b></div>
+      <div><span>Баланс</span><b>${unlimited ? '∞' : fmt(d.balance)}</b></div>
       <div><span>Мемы</span><b>${fmt(d.total_value)}</b></div>
       <div><span>Всего</span><b>${fmt(d.net_worth)}</b></div>
       <div><span>P/L</span><b class="${profitUp ? 'up' : 'down'}">${profitUp ? '+' : ''}${fmt(d.profit)}</b></div>
@@ -544,7 +546,7 @@ async function openTrade(id, side) {
   try {
     const d = await api(`/meme/${id}?period=1h`);
     const max = side === 'buy'
-      ? Math.min(1000, Math.floor((me ? me.balance : 0) / d.price))
+      ? (unlimited ? 1000 : Math.min(1000, Math.floor((me ? me.balance : 0) / d.price)))
       : Math.min(1000, d.owned);
 
     trade = {
@@ -645,7 +647,7 @@ function updateTrade() {
   btn.disabled = false;
   btn.textContent = `${t.side === 'buy' ? 'Купить' : 'Продать'} ${amount}`;
   hint.textContent = t.side === 'buy'
-    ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
+    ? `Баланс: ${unlimited ? '∞' : fmt(me ? me.balance : 0)} DROSS`
     : `У тебя: ${t.owned} шт · комиссия ${(sellFee * 100).toFixed(1)}% владельцу`;
 }
 

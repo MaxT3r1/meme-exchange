@@ -152,6 +152,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "withdraw_min_stars": config.WITHDRAW_MIN_STARS,
         "withdraw_fee": config.WITHDRAW_FEE,
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
+        "unlimited": user["tg_id"] == config.OWNER_TG_ID,
     }
 
 
@@ -293,14 +294,18 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
 
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
         u = dict(rows[0])
+        unlimited = user["tg_id"] == config.OWNER_TG_ID
 
         cost = round(meme["price"] * data.amount)
-        if cost > u["balance"]:
+        if not unlimited and cost > u["balance"]:
             raise HTTPException(status_code=400, detail="Не хватает DROSS")
 
         new_price = min(meme["price"] * (1 + min(0.01 * data.amount, 0.15)), meme["base_price"] * 8)
 
-        await db.execute("UPDATE users SET balance=balance-?, xp=xp+? WHERE id=?", (cost, data.amount * 10, u["id"]))
+        if unlimited:
+            await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
+        else:
+            await db.execute("UPDATE users SET balance=balance-?, xp=xp+? WHERE id=?", (cost, data.amount * 10, u["id"]))
         await db.execute(
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
             "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
@@ -323,7 +328,12 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         await db.commit()
 
     _invalidate_candles(meme["id"])
-    return {"ok": True, "cost": cost, "balance": u["balance"] - cost, "price": round(new_price, 2)}
+    return {
+        "ok": True,
+        "cost": cost,
+        "balance": u["balance"] if unlimited else u["balance"] - cost,
+        "price": round(new_price, 2),
+    }
 
 
 @app.post("/api/sell")
