@@ -38,3 +38,9 @@ jobs:
             -H "Content-Type: application/json" \
             -d "{\"value\":\"0\"}" \
             https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars/DEV_MODE
+
+      - name: Verify env keys
+        run: |
+          curl -fsS -H "Authorization: Bearer ${{ secrets.RENDER_KEY }}" \
+            https://api.render.com/v1/services/srv-dcc2c2jrjlhs73d2rv4g/env-vars \
+          | python3 -c "import json,sys; print(sorted(e['envVar']['key'] for e in json.load(sys.stdin)))"
