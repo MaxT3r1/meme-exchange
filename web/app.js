@@ -207,7 +207,16 @@ function walletHTML(d) {
     </div>`;
   }).join('');
 
-  return `<div class="section-title">Перевод DROSS</div>
+  return `<div class="section-title">Пополнить DROSS <span>1 ⭐ = ${fmt(drossPerStar)} DROSS</span></div>
+    <div class="form">
+      <label>Сумма DROSS (мин. 1000)
+        <input id="topup-dross" type="number" min="1000" step="1000" value="1000" oninput="updateTopupHint()">
+      </label>
+      <div class="trade-total"><span>К оплате</span><b id="topup-stars">—</b></div>
+      <button class="claim" id="topup-btn" onclick="submitTopup()">Пополнить</button>
+    </div>
+
+    <div class="section-title">Перевод DROSS</div>
     <div class="form">
       <label>Кому (@username или ID)
         <input id="tr-to" placeholder="@username" autocomplete="off">
@@ -236,8 +245,47 @@ function walletHTML(d) {
     ${rows ? `<div class="board">${rows}</div>` : '<div class="empty">Переводов пока не было.</div>'}`;
 }
 
-async function submitTransfer() {
-  const to = document.getElementById('tr-to').value.trim();
+function updateTopupHint() {
+  const input = document.getElementById('topup-dross');
+  const starsEl = document.getElementById('topup-stars');
+  const btn = document.getElementById('topup-btn');
+  if (!input || !starsEl || !btn) return;
+
+  const dross = Math.max(0, parseInt(input.value, 10) || 0);
+  const stars = Math.max(1, Math.ceil(dross / drossPerStar));
+  starsEl.textContent = `${fmt(stars)} ⭐`;
+  btn.textContent = `Пополнить за ${fmt(stars)} ⭐`;
+}
+
+async function submitTopup() {
+  const input = document.getElementById('topup-dross');
+  if (!input) return;
+  const dross = parseInt(input.value, 10);
+  if (!dross || dross < 1000) return toast('Минимум 1000 DROSS', true);
+
+  try {
+    const d = await api('/wallet/topup', { method: 'POST', body: JSON.stringify({ dross }) });
+
+    if (tg && typeof tg.openInvoice === 'function') {
+      tg.openInvoice(d.invoice_url, (status) => {
+        if (status === 'paid') {
+          toast('Оплачено, зачисляем…');
+          setTimeout(async () => {
+            await loadMe();
+            await render();
+          }, 1500);
+        } else if (status === 'cancelled' || status === 'failed') {
+          toast('Оплата отменена', true);
+        }
+      });
+    } else {
+      window.open(d.invoice_url, '_blank');
+      toast('Открой счёт для оплаты');
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function submitTransfer() {  const to = document.getElementById('tr-to').value.trim();
   const amount = parseFloat(document.getElementById('tr-amount').value);
 
   if (!to) return toast('Укажи получателя', true);
@@ -783,6 +831,7 @@ async function render() {
   } else if (tab === 'portfolio') {
     view.innerHTML = portfolioHTML(await api('/portfolio'));
     updateWithdrawHint();
+    updateTopupHint();
   } else if (tab === 'top') {
     view.innerHTML = topHTML(await api('/leaderboard'));
   } else if (tab === 'create') {

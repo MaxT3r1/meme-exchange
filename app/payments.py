@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import aiohttp
 
 from . import config
@@ -28,6 +30,20 @@ async def create_currency_invoice(draft_id: int, title: str) -> str:
             "payload": f"currency:{draft_id}",
             "currency": "XTR",
             "prices": [{"label": "Создание валюты", "amount": config.CURRENCY_STARS}],
+        },
+    )
+
+
+async def create_dross_invoice(dross: int) -> str:
+    stars = max(1, math.ceil(dross / config.DROSS_PER_STAR))
+    return await tg_call(
+        "createInvoiceLink",
+        {
+            "title": "Пополнение DROSS",
+            "description": f"{dross} DROSS за {stars} ⭐",
+            "payload": f"dross:{dross}",
+            "currency": "XTR",
+            "prices": [{"label": f"{dross} DROSS", "amount": stars}],
         },
     )
 

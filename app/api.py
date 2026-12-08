@@ -169,6 +169,10 @@ class CoinTransferIn(BaseModel):
     amount: int = Field(gt=0, le=1_000_000_000)
 
 
+class TopupIn(BaseModel):
+    dross: int = Field(ge=1000, le=100_000_000)
+
+
 class DraftIn(BaseModel):
     ticker: str
     title: str
@@ -698,6 +702,17 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
         "withdrawals": await withdrawals.list_withdrawals(user["id"]),
         "transfers": [dict(row) for row in transfers],
     }
+
+
+@app.post("/api/wallet/topup")
+async def wallet_topup(data: TopupIn, user: dict = Depends(current_user)) -> dict:
+    try:
+        invoice_url = await payments.create_dross_invoice(data.dross)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Не удалось создать счёт: {exc}") from exc
+
+    stars = max(1, -(-data.dross // config.DROSS_PER_STAR))
+    return {"ok": True, "invoice_url": invoice_url, "dross": data.dross, "stars": stars}
 
 
 @app.post("/api/wallet/transfer")
