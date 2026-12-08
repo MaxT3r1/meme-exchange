@@ -102,6 +102,12 @@ CREATE TABLE IF NOT EXISTS withdrawals (
     status      TEXT NOT NULL DEFAULT 'pending',
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS meme_icons (
+    meme_id     INTEGER PRIMARY KEY,
+    mime        TEXT NOT NULL,
+    data        TEXT NOT NULL
+);
 """
 
 # slug, title, emoji, theme, rarity, base_price

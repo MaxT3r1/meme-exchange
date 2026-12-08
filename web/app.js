@@ -28,6 +28,7 @@ let sellFee = 0.002;
 let withdrawMin = 100;
 let withdrawFee = 0.02;
 let unlimited = false;
+let createIconData = '';
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -42,6 +43,13 @@ const fmt = (n) => {
   if (abs >= 1) return Number(v.toFixed(2)).toLocaleString('ru-RU');
   return v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
 };
+
+function coinIcon(item, big = false) {
+  if (item && item.has_icon) {
+    return `<img class="coin-icon${big ? ' big' : ''}" src="/api/meme/${item.id}/icon" alt="">`;
+  }
+  return `<div class="emoji${big ? ' big' : ''}">${(item && item.emoji) || '🪙'}</div>`;
+}
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 async function api(path, opts = {}) {
@@ -89,7 +97,7 @@ function memeCard(m) {
   const up = m.change >= 0;
   return `<div class="card r-${m.rarity}">
     <div class="row card-head" onclick="openMeme(${m.id})">
-      <div class="emoji">${m.emoji}</div>
+      ${coinIcon(m)}
       <div class="grow">
         <div class="title">${esc(m.title)}</div>
         <div class="sub">${THEMES[m.theme] || m.theme} · ${RARITY[m.rarity] || m.rarity}</div>
@@ -136,7 +144,7 @@ function portfolioHTML(d) {
   const items = d.items.length
     ? d.items.map((it) => `<div class="card">
         <div class="row card-head" onclick="openMeme(${it.id})">
-          <div class="emoji">${it.emoji}</div>
+          ${coinIcon(it)}
           <div class="grow">
             <div class="title">${esc(it.title)}</div>
             <div class="sub">${it.amount} шт · средняя ${fmt(it.avg_price)}</div>
@@ -247,7 +255,7 @@ function detailHTML(d) {
   return `<button class="back" onclick="closeMeme()">← Назад к рынку</button>
 
     <div class="detail-head">
-      <div class="emoji big">${d.emoji}</div>
+      ${coinIcon(d, true)}
       <div class="grow">
         <div class="detail-title">${esc(d.title)}</div>
         <div class="sub">${THEMES[d.theme] || d.theme} · ${RARITY[d.rarity] || d.rarity} · 🔥 ${d.hype}</div>
@@ -413,6 +421,39 @@ function drawChart() {
 
 /* ---------- create currency ---------- */
 
+function onIconSelected(input) {
+  createIconData = '';
+  const preview = document.getElementById('icon-preview');
+  if (preview) preview.innerHTML = '';
+
+  const file = input.files && input.files[0];
+  if (!file) return;
+
+  const objectUrl = URL.createObjectURL(file);
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+      const scale = Math.max(512 / image.width, 512 / image.height);
+      const width = image.width * scale;
+      const height = image.height * scale;
+      ctx.drawImage(image, (512 - width) / 2, (512 - height) / 2, width, height);
+      createIconData = canvas.toDataURL('image/jpeg', 0.85);
+      if (preview) preview.innerHTML = `<img class="icon-preview" src="${createIconData}" alt="">`;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  };
+  image.onerror = () => {
+    URL.revokeObjectURL(objectUrl);
+    toast('Не удалось прочитать картинку', true);
+  };
+  image.src = objectUrl;
+}
+
 function createHTML() {
   return `<div class="section-title">Своя валюта <span>депозит → цена</span></div>
     <div class="form">
@@ -422,9 +463,10 @@ function createHTML() {
       <label>Название
         <input id="f-title" maxlength="24" placeholder="Мой мемкоин" autocomplete="off">
       </label>
-      <label>Эмодзи
-        <input id="f-emoji" maxlength="4" value="🪙">
+      <label>Иконка 512×512 (необязательно)
+        <input id="f-icon" type="file" accept="image/*" onchange="onIconSelected(this)">
       </label>
+      <div id="icon-preview"></div>
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
@@ -457,14 +499,14 @@ function updateCreatePreview() {
 function readCurrencyForm() {
   const ticker = document.getElementById('f-ticker').value.trim().toUpperCase();
   const title = document.getElementById('f-title').value.trim();
-  const emoji = document.getElementById('f-emoji').value.trim() || '🪙';
+  const emoji = '🪙';
   const description = document.getElementById('f-desc').value.trim();
   const deposit = parseInt(document.getElementById('f-deposit').value, 10) || 0;
 
   if (!/^[A-Z0-9]{3,6}$/.test(ticker)) { toast('Тикер: 3–6 латиницей или цифрами', true); return null; }
   if (title.length < 2) { toast('Название минимум 2 символа', true); return null; }
   if (deposit < 100) { toast('Минимум 100 DROSS депозита', true); return null; }
-  return { ticker, title, emoji, description, deposit };
+  return { ticker, title, emoji, description, deposit, icon: createIconData };
 }
 
 async function submitCurrency() {
@@ -558,6 +600,7 @@ async function render() {
   } else if (tab === 'top') {
     view.innerHTML = topHTML(await api('/leaderboard'));
   } else if (tab === 'create') {
+    createIconData = '';
     view.innerHTML = createHTML();
     updateCreatePreview();
   } else {

@@ -90,6 +90,9 @@ main {
 .row { display: flex; align-items: center; gap: 10px; }
 .grow { flex: 1; min-width: 0; }
 .emoji { font-size: 26px; line-height: 1; }
+.coin-icon { width: 26px; height: 26px; border-radius: 8px; object-fit: cover; display: block; flex: 0 0 auto; }
+.coin-icon.big { width: 40px; height: 40px; border-radius: 10px; }
+.icon-preview { width: 96px; height: 96px; border-radius: 12px; object-fit: cover; border: 1px solid var(--line); margin-top: 4px; }
 .title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub { color: var(--dim); font-size: 11px; margin-top: 2px; }
 .pricebox { text-align: right; }

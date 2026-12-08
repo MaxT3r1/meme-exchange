@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import base64
+import io
 import time
 from datetime import date, timedelta
 from typing import Optional
 
 import aiosqlite
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from . import auth, config, currency, payments, withdrawals
@@ -23,6 +26,33 @@ CANDLE_TTL = 20
 def _invalidate_candles(meme_id: int) -> None:
     for key in [k for k in _candle_cache if k[0] == meme_id]:
         _candle_cache.pop(key, None)
+
+
+def prepare_icon(data_url: str) -> str | None:
+    if not data_url:
+        return None
+    try:
+        _, encoded = data_url.split(",", 1)
+        raw = base64.b64decode(encoded)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Некорректная иконка") from exc
+
+    if len(raw) > 2_000_000:
+        raise HTTPException(status_code=400, detail="Иконка слишком большая")
+
+    try:
+        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        width, height = image.size
+        side = min(width, height)
+        image = image.crop(((width - side) // 2, (height - side) // 2, (width + side) // 2, (height + side) // 2))
+        image = image.resize((512, 512), Image.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, format="WEBP", quality=85, method=6)
+        return base64.b64encode(buffer.getvalue()).decode()
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Не удалось обработать иконку") from exc
 
 
 @app.middleware("http")
@@ -91,6 +121,7 @@ def meme_payload(row: dict, owned: int = 0) -> dict:
         "owned": owned,
         "circulating": row["circulating"],
         "hype": row["hype"],
+        "has_icon": bool(row.get("has_icon")),
         "market_cap": round(row["price"] * row["circulating"], 6),
     }
 
@@ -114,6 +145,7 @@ class DraftIn(BaseModel):
     emoji: str = "🪙"
     description: str = ""
     deposit: int = 0
+    icon: str = ""
 
 
 def parse_draft(data: DraftIn) -> tuple[str, str, str, str]:
@@ -181,7 +213,8 @@ async def claim(user: dict = Depends(current_user)) -> dict:
 async def market(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall(
-            "SELECT m.*, COALESCE(h.amount, 0) AS owned "
+            "SELECT m.*, COALESCE(h.amount, 0) AS owned,"
+            " EXISTS(SELECT 1 FROM meme_icons i WHERE i.meme_id = m.id) AS has_icon "
             "FROM memes m LEFT JOIN holdings h ON h.meme_id = m.id AND h.user_id = ? "
             "ORDER BY m.theme, m.base_price",
             (user["id"],),
@@ -231,6 +264,7 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         holdings = await db.execute_fetchall(
             "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
         )
+        icons = await db.execute_fetchall("SELECT 1 AS has_icon FROM meme_icons WHERE meme_id=?", (meme_id,))
 
     candles = []
     if slots_rows:
@@ -280,9 +314,26 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "owned": owned,
         "value": round(owned * meme["price"], 6),
         "hype": meme["hype"],
+        "has_icon": bool(icons),
         "candles": candles,
         "period": period,
     }
+
+
+@app.get("/api/meme/{meme_id}/icon")
+async def meme_icon(meme_id: int) -> Response:
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT mime, data FROM meme_icons WHERE meme_id=?", (meme_id,)
+        )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Иконка не найдена")
+
+    return Response(
+        content=base64.b64decode(rows[0]["data"]),
+        media_type=rows[0]["mime"],
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @app.post("/api/buy")
@@ -426,8 +477,9 @@ async def hype(data: MemeIn, user: dict = Depends(current_user)) -> dict:
 async def portfolio(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall(
-            "SELECT h.amount, h.avg_price, m.* FROM holdings h "
-            "JOIN memes m ON m.id = h.meme_id WHERE h.user_id=? ORDER BY m.theme",
+            "SELECT h.amount, h.avg_price, m.*,"
+            " EXISTS(SELECT 1 FROM meme_icons i WHERE i.meme_id = m.id) AS has_icon "
+            "FROM holdings h JOIN memes m ON m.id = h.meme_id WHERE h.user_id=? ORDER BY m.theme",
             (user["id"],),
         )
         values = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
@@ -451,6 +503,7 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
                 "avg_price": round(r["avg_price"], 6),
                 "price": round(r["price"], 6),
                 "value": round(value, 6),
+                "has_icon": bool(r.get("has_icon")),
             }
         )
 
@@ -573,6 +626,7 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
 @app.post("/api/currency/create-dross")
 async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     ticker, title, emoji, description = parse_draft(data)
+    icon_data = prepare_icon(data.icon)
     deposit = int(data.deposit or 0)
     if deposit < 100:
         raise HTTPException(status_code=400, detail="Минимум 100 DROSS депозита")
@@ -611,6 +665,14 @@ async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user
         raise HTTPException(status_code=500, detail="Не удалось создать валюту")
 
     price = max(deposit / config.CREATE_SUPPLY, config.MIN_PRICE)
+    if icon_data:
+        async with get_db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO meme_icons(meme_id, mime, data) VALUES(?,?,?)",
+                (meme_id, "image/webp", icon_data),
+            )
+            await db.commit()
+
     return {"ok": True, "meme_id": meme_id, "cost": cost, "price": round(price, 6)}
 
 
