@@ -140,6 +140,7 @@ main {
 }
 .market-bar span { color: var(--dim); text-transform: uppercase; letter-spacing: 1px; font-size: 10px; }
 .market-bar b { color: var(--green); }
+.rate-line { color: var(--dim); font-size: 11px; margin: -4px 2px 12px; text-align: right; }
 
 .card-head { cursor: pointer; }
 

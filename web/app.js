@@ -23,6 +23,7 @@ let hypeCost = 10;
 let currencyStars = 250;
 let currencyDross = 5000;
 let ownerFree = false;
+let drossPerStar = 100;
 let detailId = null;
 let period = '24h';
 let lastDetail = null;
@@ -54,6 +55,7 @@ async function loadMe() {
   currencyStars = me.currency_stars || 250;
   currencyDross = me.currency_dross_price || 5000;
   ownerFree = !!me.owner_free;
+  drossPerStar = me.dross_per_star || 100;
   document.getElementById('balance').textContent = fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -103,6 +105,7 @@ function marketHTML(memes, marketCap, trending) {
       <span>Капитализация рынка</span>
       <b>${fmt(marketCap)} DROSS</b>
     </div>
+    <div class="rate-line">💱 1 ⭐ = ${fmt(drossPerStar)} DROSS · пополнить: /buy</div>
     ${trend}
     <div class="section-title">Рынок <span>цены двигаются сами</span></div>
     ${memes.length

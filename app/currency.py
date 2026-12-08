@@ -75,3 +75,21 @@ async def finalize_draft(draft_id: int) -> int | None:
         )
         await db.commit()
         return meme_id
+
+
+async def credit_dross(tg_id: int, amount: int, username: str | None = None, first_name: str | None = None) -> int:
+    """Зачисляет DROSS пользователю по его Telegram id (создаёт, если ещё нет)."""
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
+        if rows:
+            user_id = rows[0]["id"]
+            await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (amount, user_id))
+        else:
+            cursor = await db.execute(
+                "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
+                (tg_id, username, first_name or "Трейдер", config.START_BALANCE + amount),
+            )
+            user_id = cursor.lastrowid
+        await db.commit()
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
+        return int(rows[0]["balance"])

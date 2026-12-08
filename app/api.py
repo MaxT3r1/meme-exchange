@@ -135,6 +135,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "hype_cost": config.HYPE_COST,
         "currency_stars": config.CURRENCY_STARS,
         "currency_dross_price": config.CURRENCY_DROSS_PRICE,
+        "dross_per_star": config.DROSS_PER_STAR,
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
     }
 
