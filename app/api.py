@@ -198,13 +198,31 @@ async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(cu
             "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
         )
 
-    points = [{"t": row["ts"], "p": round(row["price"], 2)} for row in history]
-    if len(points) > 90:
-        step = len(points) / 90
-        sampled = [points[int(i * step)] for i in range(90)]
-        if sampled[-1] != points[-1]:
-            sampled.append(points[-1])
-        points = sampled
+    raw = [{"t": row["ts"], "p": round(row["price"], 2)} for row in history]
+
+    candles = []
+    if raw:
+        bucket = max(1, seconds // 40)
+        current = None
+        for point in raw:
+            slot = (point["t"] // bucket) * bucket
+            if current is None or current["t"] != slot:
+                if current:
+                    candles.append(current)
+                current = {"t": slot, "o": point["p"], "h": point["p"], "l": point["p"], "c": point["p"]}
+            else:
+                current["c"] = point["p"]
+                current["h"] = max(current["h"], point["p"])
+                current["l"] = min(current["l"], point["p"])
+        if current:
+            candles.append(current)
+
+    points = raw
+    if len(points) > 240:
+        step = len(points) / 240
+        points = [points[int(i * step)] for i in range(240)]
+        if points[-1] != raw[-1]:
+            points.append(raw[-1])
 
     prev = meme["prev_price"] or meme["price"]
     change = (meme["price"] - prev) / prev * 100 if prev else 0.0
@@ -225,6 +243,7 @@ async def meme_detail(meme_id: int, period: str = "24h", user: dict = Depends(cu
         "value": round(owned * meme["price"], 2),
         "hype": meme["hype"],
         "history": points,
+        "candles": candles,
         "period": period,
     }
 
