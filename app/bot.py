@@ -27,7 +27,6 @@ dp = Dispatcher(storage=MemoryStorage())
 bot_state: dict = {"started": False, "polling": False, "username": None, "error": None, "ts": None}
 
 MIN_TOPUP = 1000
-MAX_TOPUP = 100_000
 
 
 class BuyDross(StatesGroup):
@@ -49,17 +48,25 @@ def stars_for(dross: int) -> int:
     return max(1, -(-dross // rate))
 
 
-async def send_topup_invoice(bot: Bot, chat_id: int, dross: int) -> None:
+async def send_topup_invoice(bot: Bot, chat_id: int, dross: int) -> bool:
     stars = stars_for(dross)
-    await bot.send_invoice(
-        chat_id=chat_id,
-        title="Пополнение DROSS",
-        description=f"{dross} DROSS за {stars} ⭐",
-        payload=f"dross:{dross}",
-        provider_token="",
-        currency="XTR",
-        prices=[LabeledPrice(label=f"{dross} DROSS", amount=stars)],
-    )
+    try:
+        await bot.send_invoice(
+            chat_id=chat_id,
+            title="Пополнение DROSS",
+            description=f"{dross} DROSS за {stars} ⭐",
+            payload=f"dross:{dross}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label=f"{dross} DROSS", amount=stars)],
+        )
+        return True
+    except Exception:  # noqa: BLE001 - Telegram может отклонить слишком большую сумму
+        await bot.send_message(
+            chat_id,
+            "Не удалось выставить счёт: сумма слишком большая для Telegram. Попробуй меньше.",
+        )
+        return False
 
 
 def parse_amount(text: str) -> int | None:
@@ -121,8 +128,8 @@ async def cmd_buy(message: Message, state: FSMContext) -> None:
         if amount is None:
             await message.answer("Нужно число. Например: /buy 5000")
             return
-        if not (MIN_TOPUP <= amount <= MAX_TOPUP):
-            await message.answer(f"Сумма от {MIN_TOPUP} до {MAX_TOPUP} DROSS.")
+        if amount < MIN_TOPUP:
+            await message.answer(f"Минимум {MIN_TOPUP} DROSS.")
             return
         await send_topup_invoice(message.bot, message.chat.id, amount)
         return
@@ -167,8 +174,8 @@ async def on_amount(message: Message, state: FSMContext) -> None:
     if amount is None:
         await message.answer("Нужно число. Например: 5000")
         return
-    if not (MIN_TOPUP <= amount <= MAX_TOPUP):
-        await message.answer(f"Сумма от {MIN_TOPUP} до {MAX_TOPUP} DROSS.")
+    if amount < MIN_TOPUP:
+        await message.answer(f"Минимум {MIN_TOPUP} DROSS.")
         return
 
     await state.clear()
