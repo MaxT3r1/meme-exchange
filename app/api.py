@@ -340,6 +340,14 @@ async def clicker_state(user: dict = Depends(current_user)) -> dict:
 
 @app.post("/api/click")
 async def click(user: dict = Depends(current_user)) -> dict:
+    wait = clicker.check_click_rate(user["id"])
+    if wait > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Слишком быстро. Подожди {wait:.1f} с",
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+
     async with get_db() as db:
         row = await clicker.ensure(db, user["id"])
         await clicker.accrue(db, row)

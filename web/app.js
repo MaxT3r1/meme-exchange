@@ -46,6 +46,7 @@ let clickCount = 0;
 let clickEarned = 0;
 let clickReward = 0.001;
 let clickerState = null;
+let lastClickAt = 0;
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -286,6 +287,10 @@ function clickerHTML(d) {
 }
 
 async function doClick(event) {
+  const now = Date.now();
+  if (now - lastClickAt < 80) return;
+  lastClickAt = now;
+
   const btn = event.currentTarget;
   btn.classList.add('pressed');
   setTimeout(() => btn.classList.remove('pressed'), 80);

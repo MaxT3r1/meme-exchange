@@ -4,6 +4,27 @@ import time
 
 from . import config
 
+_click_times: dict[int, list[float]] = {}
+
+
+def check_click_rate(user_id: int) -> float:
+    """Возвращает секунды ожидания, если клики слишком частые, иначе 0."""
+    now = time.time()
+    times = [stamp for stamp in _click_times.get(user_id, []) if now - stamp < 60.0]
+
+    if len(times) >= config.CLICK_MAX_PER_MINUTE:
+        _click_times[user_id] = times
+        return max(0.1, 60.0 - (now - times[0]))
+
+    recent = [stamp for stamp in times if now - stamp < 1.0]
+    if len(recent) >= config.CLICK_MAX_PER_SECOND:
+        _click_times[user_id] = times
+        return max(0.05, 1.0 - (now - recent[0]))
+
+    times.append(now)
+    _click_times[user_id] = times
+    return 0.0
+
 
 def power_cost(level: int) -> float:
     return round(level * 0.1, 2)

@@ -29,6 +29,8 @@ CLICK_REWARD = float(os.getenv("CLICK_REWARD", "0.01"))
 CLICK_MAX_POWER = int(os.getenv("CLICK_MAX_POWER", "100"))
 CLICK_MAX_AUTO = int(os.getenv("CLICK_MAX_AUTO", "10"))
 AUTO_MAX_HOURS = int(os.getenv("AUTO_MAX_HOURS", "8"))
+CLICK_MAX_PER_SECOND = int(os.getenv("CLICK_MAX_PER_SECOND", "8"))
+CLICK_MAX_PER_MINUTE = int(os.getenv("CLICK_MAX_PER_MINUTE", "200"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
