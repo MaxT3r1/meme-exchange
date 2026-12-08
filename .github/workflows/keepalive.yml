@@ -10,4 +10,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping app
-        run: curl -fsS --max-time 25 "${{ vars.APP_URL }}/health" || true
+        run: curl -fsS --max-time 25 "https://meme-exchange.onrender.com/health" || true
