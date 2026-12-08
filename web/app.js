@@ -32,6 +32,7 @@ let createIconData = '';
 let clickCount = 0;
 let clickEarned = 0;
 let clickReward = 0.001;
+let clickerState = null;
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -231,16 +232,43 @@ function topHTML(d) {
       </div>`).join('')}</div>`;
 }
 
-function clickerHTML() {
-  return `<div class="section-title">Кликер <span>${fmt(clickReward)} DROSS за клик</span></div>
+function clickerHTML(d) {
+  return `<div class="section-title">Кликер <span>${fmt(d.click_reward)} DROSS за клик</span></div>
     <div class="clicker">
       <button class="click-btn" onclick="doClick(event)">КЛИК</button>
       <div class="click-stats">
         <div><span>За сессию</span><b id="click-earned">${fmt(clickEarned)}</b></div>
         <div><span>Кликов</span><b id="click-count">${clickCount}</b></div>
+        <div><span>Авто/сек</span><b>${fmt(d.auto_rate)}</b></div>
       </div>
     </div>
-    <div class="note">Каждый клик начисляет ${fmt(clickReward)} DROSS на баланс.</div>`;
+
+    <div class="section-title">Улучшения</div>
+    <div class="cards">
+      <div class="card">
+        <div class="row">
+          <div class="grow">
+            <div class="title">Сила клика</div>
+            <div class="sub">ур. ${d.power} · +${fmt(d.click_reward)} за клик</div>
+          </div>
+          <button class="btn buy" onclick="upgradeClicker('power')" ${d.power >= d.max_power ? 'disabled' : ''}>
+            ${d.power >= d.max_power ? 'макс' : fmt(d.power_cost) + ' DROSS'}
+          </button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <div class="grow">
+            <div class="title">Автокликер</div>
+            <div class="sub">ур. ${d.auto} · ${fmt(d.auto_rate)} DROSS/сек</div>
+          </div>
+          <button class="btn buy" onclick="upgradeClicker('auto')" ${d.auto >= d.max_auto ? 'disabled' : ''}>
+            ${d.auto >= d.max_auto ? 'макс' : fmt(d.auto_cost) + ' DROSS'}
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="note">Автокликер капает до 8 часов отсутствия. Улучшения покупаются за DROSS.</div>`;
 }
 
 async function doClick(event) {
@@ -260,14 +288,24 @@ async function doClick(event) {
 
     if (me) me.balance = r.balance;
     document.getElementById('balance').textContent = unlimited ? '∞' : fmt(r.balance);
-    floatPlus(btn);
+    floatPlus(btn, r.reward);
   } catch (e) { toast(e.message, true); }
 }
 
-function floatPlus(btn) {
+async function upgradeClicker(kind) {
+  try {
+    const d = await api('/clicker/upgrade', { method: 'POST', body: JSON.stringify({ kind }) });
+    clickerState = d;
+    view.innerHTML = clickerHTML(d);
+    await loadMe();
+    toast('Улучшено');
+  } catch (e) { toast(e.message, true); }
+}
+
+function floatPlus(btn, reward) {
   const el = document.createElement('span');
   el.className = 'click-plus';
-  el.textContent = '+' + fmt(clickReward);
+  el.textContent = '+' + fmt(reward);
   btn.appendChild(el);
   setTimeout(() => el.remove(), 650);
 }
@@ -632,7 +670,8 @@ async function render() {
     view.innerHTML = createHTML();
     updateCreatePreview();
   } else if (tab === 'clicker') {
-    view.innerHTML = clickerHTML();
+    clickerState = await api('/clicker');
+    view.innerHTML = clickerHTML(clickerState);
   }
 }
 
@@ -830,4 +869,5 @@ async function silentRefresh() {
   // страница мема обновляется быстро, рынок — пореже
   setInterval(() => { if (detailId !== null) silentRefresh(); }, 3000);
   setInterval(() => { if (detailId === null && tab === 'market') silentRefresh(); }, 6000);
+  setInterval(() => { if (detailId === null && tab === 'clicker') silentRefresh(); }, 5000);
 })();

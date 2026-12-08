@@ -108,6 +108,13 @@ CREATE TABLE IF NOT EXISTS meme_icons (
     mime        TEXT NOT NULL,
     data        TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS clickers (
+    user_id     INTEGER PRIMARY KEY,
+    power       INTEGER NOT NULL DEFAULT 1,
+    auto        INTEGER NOT NULL DEFAULT 0,
+    last_tick   INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # slug, title, emoji, theme, rarity, base_price

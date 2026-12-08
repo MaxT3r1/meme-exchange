@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from . import auth, config, currency, payments, withdrawals
+from . import auth, clicker, config, currency, payments, withdrawals
 from .bot import bot_state
 from .db import get_db
 
@@ -164,6 +164,12 @@ def parse_draft(data: DraftIn) -> tuple[str, str, str, str]:
 
 @app.get("/api/me")
 async def me(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        clicker_row = await clicker.ensure(db, user["id"])
+        await clicker.accrue(db, clicker_row)
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+    user = dict(rows[0])
+
     today = date.today()
     last = date.fromisoformat(user["last_claim"]) if user["last_claim"] else None
     next_streak = user["streak"] + 1 if last == today - timedelta(days=1) else 1
@@ -321,17 +327,70 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
     }
 
 
+@app.get("/api/clicker")
+async def clicker_state(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        row = await clicker.ensure(db, user["id"])
+        await clicker.accrue(db, row)
+        row = await clicker.ensure(db, user["id"])
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+    return clicker.state(row, rows[0]["balance"])
+
+
 @app.post("/api/click")
 async def click(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
+        row = await clicker.ensure(db, user["id"])
+        await clicker.accrue(db, row)
+        row = await clicker.ensure(db, user["id"])
+        reward = round(int(row["power"]) * config.CLICK_REWARD, 6)
         await db.execute(
             "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
-            (config.CLICK_REWARD, user["id"]),
+            (reward, user["id"]),
         )
         await db.commit()
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
 
-    return {"ok": True, "reward": config.CLICK_REWARD, "balance": rows[0]["balance"]}
+    return {"ok": True, "reward": reward, "balance": rows[0]["balance"]}
+
+
+class UpgradeIn(BaseModel):
+    kind: str
+
+
+@app.post("/api/clicker/upgrade")
+async def clicker_upgrade(data: UpgradeIn, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        row = await clicker.ensure(db, user["id"])
+        await clicker.accrue(db, row)
+        row = await clicker.ensure(db, user["id"])
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+        balance = rows[0]["balance"]
+
+        if data.kind == "power":
+            if int(row["power"]) >= config.CLICK_MAX_POWER:
+                raise HTTPException(status_code=400, detail="Максимальный уровень")
+            cost = clicker.power_cost(int(row["power"]))
+            if balance < cost:
+                raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
+            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, user["id"]))
+            await db.execute("UPDATE clickers SET power=power+1 WHERE user_id=?", (user["id"],))
+        elif data.kind == "auto":
+            if int(row["auto"]) >= config.CLICK_MAX_AUTO:
+                raise HTTPException(status_code=400, detail="Максимальный уровень")
+            cost = clicker.auto_cost(int(row["auto"]))
+            if balance < cost:
+                raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
+            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, user["id"]))
+            await db.execute("UPDATE clickers SET auto=auto+1 WHERE user_id=?", (user["id"],))
+        else:
+            raise HTTPException(status_code=400, detail="Неизвестное улучшение")
+
+        await db.commit()
+        row = await clicker.ensure(db, user["id"])
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+
+    return clicker.state(row, rows[0]["balance"])
 
 
 @app.get("/api/meme/{meme_id}/icon")
