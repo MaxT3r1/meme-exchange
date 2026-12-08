@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+*.log
+*.err
+*.pid
+_url.txt
+headers.txt
+warning.html
+tools/cloudflared.exe
+

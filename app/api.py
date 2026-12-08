@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Optional
+
+import aiosqlite
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth, config
+from .db import get_db
+
+app = FastAPI(title="Meme Exchange")
+
+
+@app.middleware("http")
+async def no_cache_static(request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static"):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
+
+# ---------- helpers ----------
+
+def level_for(xp: int) -> int:
+    return 1 + xp // 500
+
+
+def xp_progress(xp: int) -> int:
+    return xp % 500
+
+
+async def get_or_create_user(db: aiosqlite.Connection, tg_id: int, username: str | None, first_name: str | None) -> dict:
+    rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
+    if rows:
+        user = dict(rows[0])
+        await db.execute("UPDATE users SET username=?, first_name=? WHERE id=?", (username, first_name, user["id"]))
+        await db.commit()
+        user["username"] = username
+        user["first_name"] = first_name
+        return user
+
+    await db.execute(
+        "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
+        (tg_id, username, first_name or "Трейдер", config.START_BALANCE),
+    )
+    await db.commit()
+    rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
+    return dict(rows[0])
+
+
+async def current_user(x_telegram_init_data: Optional[str] = Header(default=None, alias="X-Telegram-Init-Data")) -> dict:
+    data = auth.validate_init_data(x_telegram_init_data or "")
+    if data:
+        tg_id = int(data["id"])
+        username = data.get("username")
+        first_name = data.get("first_name")
+    elif config.DEV_MODE:
+        tg_id, username, first_name = 1, "dev", "Тестер"
+    else:
+        raise HTTPException(status_code=401, detail="Открой приложение через Telegram")
+
+    async with get_db() as db:
+        return await get_or_create_user(db, tg_id, username, first_name)
+
+
+def meme_payload(row: dict, owned: int = 0) -> dict:
+    prev = row["prev_price"] or row["price"]
+    change = (row["price"] - prev) / prev * 100 if prev else 0.0
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "emoji": row["emoji"],
+        "theme": row["theme"],
+        "rarity": row["rarity"],
+        "price": round(row["price"], 2),
+        "change": round(change, 2),
+        "owned": owned,
+        "circulating": row["circulating"],
+    }
+
+
+class TradeIn(BaseModel):
+    meme_id: int
+    amount: int = Field(default=1, ge=1, le=100)
+
+
+class MemeIn(BaseModel):
+    meme_id: int
+
+
+# ---------- API ----------
+
+@app.get("/api/me")
+async def me(user: dict = Depends(current_user)) -> dict:
+    today = date.today()
+    last = date.fromisoformat(user["last_claim"]) if user["last_claim"] else None
+    next_streak = user["streak"] + 1 if last == today - timedelta(days=1) else 1
+    claim_amount = min(config.DAILY_BASE + (next_streak - 1) * config.DAILY_STEP, config.DAILY_MAX)
+    return {
+        "first_name": user["first_name"],
+        "balance": user["balance"],
+        "streak": user["streak"],
+        "level": level_for(user["xp"]),
+        "xp": user["xp"],
+        "xp_progress": xp_progress(user["xp"]),
+        "can_claim": last != today,
+        "claim_amount": claim_amount,
+        "hype_cost": config.HYPE_COST,
+    }
+
+
+@app.post("/api/claim")
+async def claim(user: dict = Depends(current_user)) -> dict:
+    today = date.today()
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        u = dict(rows[0])
+        last = date.fromisoformat(u["last_claim"]) if u["last_claim"] else None
+        if last == today:
+            raise HTTPException(status_code=400, detail="Сегодня уже получено")
+
+        streak = u["streak"] + 1 if last == today - timedelta(days=1) else 1
+        amount = min(config.DAILY_BASE + (streak - 1) * config.DAILY_STEP, config.DAILY_MAX)
+        await db.execute(
+            "UPDATE users SET balance=balance+?, streak=?, last_claim=? WHERE id=?",
+            (amount, streak, today.isoformat(), u["id"]),
+        )
+        await db.commit()
+    return {"ok": True, "amount": amount, "streak": streak}
+
+
+@app.get("/api/market")
+async def market(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT m.*, COALESCE(h.amount, 0) AS owned "
+            "FROM memes m LEFT JOIN holdings h ON h.meme_id = m.id AND h.user_id = ? "
+            "ORDER BY m.theme, m.base_price",
+            (user["id"],),
+        )
+    return {"memes": [meme_payload(dict(r), r["owned"]) for r in rows]}
+
+
+@app.post("/api/buy")
+async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Мем не найден")
+        meme = dict(rows[0])
+
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        u = dict(rows[0])
+
+        cost = round(meme["price"] * data.amount)
+        if cost > u["balance"]:
+            raise HTTPException(status_code=400, detail="Не хватает монет")
+
+        new_price = min(meme["price"] * (1 + min(0.01 * data.amount, 0.15)), meme["base_price"] * 8)
+
+        await db.execute("UPDATE users SET balance=balance-?, xp=xp+? WHERE id=?", (cost, data.amount * 10, u["id"]))
+        await db.execute(
+            "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
+            "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)/(holdings.amount+excluded.amount), "
+            "amount=holdings.amount+excluded.amount",
+            (u["id"], meme["id"], data.amount, meme["price"]),
+        )
+        await db.execute(
+            "UPDATE memes SET price=?, circulating=circulating+? WHERE id=?",
+            (new_price, data.amount, meme["id"]),
+        )
+        await db.execute(
+            "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
+            (u["id"], meme["id"], "buy", data.amount, meme["price"]),
+        )
+        await db.commit()
+
+    return {"ok": True, "cost": cost, "balance": u["balance"] - cost, "price": round(new_price, 2)}
+
+
+@app.post("/api/sell")
+async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Мем не найден")
+        meme = dict(rows[0])
+
+        rows = await db.execute_fetchall(
+            "SELECT * FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], data.meme_id)
+        )
+        if not rows:
+            raise HTTPException(status_code=400, detail="У тебя нет этого мема")
+        holding = dict(rows[0])
+        if holding["amount"] < data.amount:
+            raise HTTPException(status_code=400, detail="Недостаточно мемов")
+
+        revenue = round(meme["price"] * data.amount * 0.97)
+        left = holding["amount"] - data.amount
+        new_price = max(meme["price"] * (1 - min(0.01 * data.amount, 0.15)), meme["base_price"] * 0.2)
+
+        if left == 0:
+            await db.execute("DELETE FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme["id"]))
+        else:
+            await db.execute(
+                "UPDATE holdings SET amount=? WHERE user_id=? AND meme_id=?", (left, user["id"], meme["id"])
+            )
+
+        await db.execute("UPDATE users SET balance=balance+?, xp=xp+? WHERE id=?", (revenue, data.amount * 5, user["id"]))
+        await db.execute(
+            "UPDATE memes SET price=?, circulating=MAX(0, circulating-?) WHERE id=?",
+            (new_price, data.amount, meme["id"]),
+        )
+        await db.execute(
+            "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
+            (user["id"], meme["id"], "sell", data.amount, meme["price"]),
+        )
+        await db.commit()
+
+    return {"ok": True, "revenue": revenue, "price": round(new_price, 2)}
+
+
+@app.post("/api/hype")
+async def hype(data: MemeIn, user: dict = Depends(current_user)) -> dict:
+    cost = config.HYPE_COST
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Мем не найден")
+        meme = dict(rows[0])
+
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        u = dict(rows[0])
+        if u["balance"] < cost:
+            raise HTTPException(status_code=400, detail="Не хватает монет на хайп")
+
+        new_price = min(meme["price"] * 1.02, meme["base_price"] * 8)
+        await db.execute("UPDATE users SET balance=balance-?, xp=xp+5 WHERE id=?", (cost, u["id"]))
+        await db.execute("UPDATE memes SET hype=hype+1, price=? WHERE id=?", (new_price, meme["id"]))
+        await db.commit()
+
+    return {"ok": True, "price": round(new_price, 2), "cost": cost}
+
+
+@app.get("/api/portfolio")
+async def portfolio(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT h.amount, h.avg_price, m.* FROM holdings h "
+            "JOIN memes m ON m.id = h.meme_id WHERE h.user_id=? ORDER BY m.theme",
+            (user["id"],),
+        )
+        values = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+
+    items = []
+    total_value = 0.0
+    invested = 0.0
+    for row in rows:
+        r = dict(row)
+        value = r["amount"] * r["price"]
+        total_value += value
+        invested += r["amount"] * r["avg_price"]
+        items.append(
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "emoji": r["emoji"],
+                "theme": r["theme"],
+                "rarity": r["rarity"],
+                "amount": r["amount"],
+                "avg_price": round(r["avg_price"], 2),
+                "price": round(r["price"], 2),
+                "value": round(value, 2),
+            }
+        )
+
+    balance = values[0]["balance"]
+    return {
+        "items": items,
+        "balance": balance,
+        "total_value": round(total_value, 2),
+        "invested": round(invested, 2),
+        "profit": round(total_value - invested, 2),
+        "net_worth": round(balance + total_value, 2),
+    }
+
+
+@app.get("/api/leaderboard")
+async def leaderboard(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        users = await db.execute_fetchall("SELECT id, first_name, username, balance FROM users")
+        holdings = await db.execute_fetchall(
+            "SELECT h.user_id, SUM(h.amount * m.price) AS value FROM holdings h "
+            "JOIN memes m ON m.id = h.meme_id GROUP BY h.user_id"
+        )
+
+    values = {row["user_id"]: row["value"] or 0 for row in holdings}
+    board = []
+    for row in users:
+        name = row["first_name"] or row["username"] or "Трейдер"
+        board.append(
+            {
+                "name": name,
+                "balance": row["balance"],
+                "net_worth": round(row["balance"] + values.get(row["id"], 0), 2),
+                "me": row["id"] == user["id"],
+            }
+        )
+    board.sort(key=lambda x: x["net_worth"], reverse=True)
+    for index, entry in enumerate(board, start=1):
+        entry["rank"] = index
+    return {"rows": board[:50]}
+
+
+@app.get("/api/cosmetics")
+async def cosmetics(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM cosmetics ORDER BY price_stars")
+        owned = await db.execute_fetchall("SELECT code FROM purchases WHERE user_id=?", (user["id"],))
+    owned_codes = {r["code"] for r in owned}
+    return {
+        "items": [
+            {
+                "code": r["code"],
+                "title": r["title"],
+                "description": r["description"],
+                "price_stars": r["price_stars"],
+                "owned": r["code"] in owned_codes,
+            }
+            for r in rows
+        ],
+        "note": "Оплата через Telegram Stars подключится на следующем шаге.",
+    }
+
+
+@app.post("/api/cosmetics/buy")
+async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
+    raise HTTPException(status_code=501, detail="Оплата Stars ещё не подключена")
+
+
+# ---------- static ----------
+
+app.mount("/static", StaticFiles(directory=str(config.WEB_DIR)), name="static")
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(config.WEB_DIR / "index.html")
+
+
+@app.get("/health")
+async def health() -> dict:
+    return {"ok": True}

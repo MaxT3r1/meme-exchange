@@ -1,0 +1,23 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+WEBAPP_URL = os.getenv("WEBAPP_URL", "http://localhost:8000").rstrip("/")
+DB_PATH = os.getenv("DB_PATH", str(BASE_DIR / "data" / "app.db"))
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", "8000"))
+DEV_MODE = os.getenv("DEV_MODE", "1") == "1"
+
+START_BALANCE = int(os.getenv("START_BALANCE", "1000"))
+DAILY_BASE = int(os.getenv("DAILY_BASE", "400"))
+DAILY_STEP = int(os.getenv("DAILY_STEP", "60"))
+DAILY_MAX = int(os.getenv("DAILY_MAX", "1500"))
+HYPE_COST = int(os.getenv("HYPE_COST", "10"))
+TICK_SECONDS = int(os.getenv("TICK_SECONDS", "30"))
+
+WEB_DIR = BASE_DIR / "web"
