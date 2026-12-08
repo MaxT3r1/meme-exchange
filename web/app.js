@@ -26,6 +26,7 @@ let ownerFree = false;
 let drossPerStar = 100;
 let detailId = null;
 let refreshing = false;
+let trade = null;
 let period = '24h';
 let lastDetail = null;
 
@@ -86,8 +87,8 @@ function memeCard(m) {
     <div class="row bottom">
       <div class="owned">в портфеле: <b>${m.owned}</b> · 🔥 ${m.hype}</div>
       <div class="actions">
-        <button class="btn buy" onclick="doBuy(${m.id})">Купить</button>
-        <button class="btn sell" onclick="doSell(${m.id})">Продать</button>
+        <button class="btn buy" onclick="openTrade(${m.id}, 'buy')">Купить</button>
+        <button class="btn sell" onclick="openTrade(${m.id}, 'sell')">Продать</button>
         <button class="btn hype" onclick="doHype(${m.id})" title="Поднять в рекомендациях за ${hypeCost} DROSS">🔥</button>
       </div>
     </div>
@@ -210,8 +211,8 @@ function detailHTML(d) {
     </div>
 
     <div class="actions wide">
-      <button class="btn buy" onclick="doBuy(${d.id})">Купить</button>
-      <button class="btn sell" onclick="doSell(${d.id})">Продать</button>
+      <button class="btn buy" onclick="openTrade(${d.id}, 'buy')">Купить</button>
+      <button class="btn sell" onclick="openTrade(${d.id}, 'sell')">Продать</button>
       <button class="btn hype" onclick="doHype(${d.id})">🔥 Хайп · ${hypeCost}</button>
     </div>`;
 }
@@ -472,30 +473,155 @@ async function render() {
   }
 }
 
+/* ---------- trade modal ---------- */
+
+async function openTrade(id, side) {
+  try {
+    const d = await api(`/meme/${id}?period=1h`);
+    const max = side === 'buy'
+      ? Math.min(1000, Math.floor((me ? me.balance : 0) / d.price))
+      : Math.min(1000, d.owned);
+
+    trade = {
+      id,
+      side,
+      price: d.price,
+      owned: d.owned,
+      emoji: d.emoji,
+      title: d.title,
+      amount: max > 0 ? 1 : 0,
+      max,
+    };
+    renderTrade();
+  } catch (e) { toast(e.message, true); }
+}
+
+function closeTrade() {
+  trade = null;
+  const el = document.getElementById('modal');
+  if (el) el.innerHTML = '';
+}
+
+function renderTrade() {
+  const el = document.getElementById('modal');
+  if (!el) return;
+  if (!trade) { el.innerHTML = ''; return; }
+  const t = trade;
+
+  el.innerHTML = `<div class="modal-backdrop" onclick="closeTrade()">
+    <div class="modal" onclick="event.stopPropagation()">
+      <div class="modal-head">
+        <div class="emoji">${t.emoji}</div>
+        <div class="grow">
+          <div class="title">${esc(t.title)}</div>
+          <div class="sub">${t.side === 'buy' ? 'Покупка' : 'Продажа'} · ${fmt(t.price)} DROSS/шт</div>
+        </div>
+        <button class="icon-btn" onclick="closeTrade()">✕</button>
+      </div>
+
+      <div class="qty">
+        <button class="qty-btn" onclick="stepQty(-1)">−</button>
+        <input id="qty" type="number" min="1" max="${Math.max(1, t.max)}" value="${t.amount}" oninput="updateTrade()">
+        <button class="qty-btn" onclick="stepQty(1)">+</button>
+      </div>
+
+      <div class="quick">
+        <button onclick="setQty(1)">1</button>
+        <button onclick="setQty(5)">5</button>
+        <button onclick="setQty(10)">10</button>
+        <button onclick="setQty(${t.max})" ${t.max === 0 ? 'disabled' : ''}>Макс${t.max ? ' (' + t.max + ')' : ''}</button>
+      </div>
+
+      <div class="trade-total">
+        <span>${t.side === 'buy' ? 'Итого' : 'Получишь'}</span>
+        <b id="trade-total">—</b>
+      </div>
+      <div class="sub" id="trade-hint"></div>
+      <button class="claim" id="trade-btn" onclick="confirmTrade()">—</button>
+    </div>
+  </div>`;
+
+  updateTrade();
+}
+
+function updateTrade() {
+  const t = trade;
+  const input = document.getElementById('qty');
+  const totalEl = document.getElementById('trade-total');
+  const btn = document.getElementById('trade-btn');
+  const hint = document.getElementById('trade-hint');
+  if (!t || !input || !totalEl || !btn || !hint) return;
+
+  if (t.max <= 0) {
+    t.amount = 0;
+    input.value = 0;
+    input.disabled = true;
+    totalEl.textContent = '0 DROSS';
+    btn.textContent = t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты';
+    btn.disabled = true;
+    hint.textContent = t.side === 'buy'
+      ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
+      : 'Купи немного, чтобы продавать';
+    return;
+  }
+
+  input.disabled = false;
+  let amount = parseInt(input.value, 10);
+  if (isNaN(amount)) amount = 1;
+  amount = Math.max(1, Math.min(amount, t.max));
+  t.amount = amount;
+  input.value = amount;
+
+  const total = t.side === 'buy'
+    ? Math.round(t.price * amount)
+    : Math.round(t.price * amount * 0.97);
+
+  totalEl.textContent = `${fmt(total)} DROSS`;
+  btn.disabled = false;
+  btn.textContent = `${t.side === 'buy' ? 'Купить' : 'Продать'} ${amount}`;
+  hint.textContent = t.side === 'buy'
+    ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
+    : `У тебя: ${t.owned} шт · комиссия 3%`;
+}
+
+function stepQty(delta) {
+  if (!trade || trade.max <= 0) return;
+  trade.amount = Math.max(1, Math.min(trade.amount + delta, trade.max));
+  const input = document.getElementById('qty');
+  if (input) input.value = trade.amount;
+  updateTrade();
+}
+
+function setQty(value) {
+  if (!trade || trade.max <= 0) return;
+  const input = document.getElementById('qty');
+  if (input) input.value = value;
+  updateTrade();
+}
+
+async function confirmTrade() {
+  const t = trade;
+  if (!t || t.max <= 0) return;
+
+  try {
+    const r = await api(t.side === 'buy' ? '/buy' : '/sell', {
+      method: 'POST',
+      body: JSON.stringify({ meme_id: t.id, amount: t.amount }),
+    });
+    if (t.side === 'buy') toast(`Куплено ${t.amount} за ${fmt(r.cost)} DROSS`);
+    else toast(`Продано ${t.amount} за ${fmt(r.revenue)} DROSS`);
+    closeTrade();
+    await loadMe();
+    await render();
+  } catch (e) { toast(e.message, true); }
+}
+
 /* ---------- actions ---------- */
 
 async function doClaim() {
   try {
     const r = await api('/claim', { method: 'POST' });
     toast(`+${fmt(r.amount)} DROSS · стрик ${r.streak}`);
-    await loadMe();
-    await render();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function doBuy(id) {
-  try {
-    const r = await api('/buy', { method: 'POST', body: JSON.stringify({ meme_id: id, amount: 1 }) });
-    toast(`Куплено за ${fmt(r.cost)} DROSS`);
-    await loadMe();
-    await render();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function doSell(id) {
-  try {
-    const r = await api('/sell', { method: 'POST', body: JSON.stringify({ meme_id: id, amount: 1 }) });
-    toast(`Продано за ${fmt(r.revenue)} DROSS`);
     await loadMe();
     await render();
   } catch (e) { toast(e.message, true); }
