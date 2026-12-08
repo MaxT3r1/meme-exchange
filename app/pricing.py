@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 
 from . import config
@@ -12,18 +13,13 @@ def clamp(price: float, base_price: int) -> float:
 
 
 async def price_tick() -> None:
-    """Цена не гуляет сама: её двигают только сделки.
-
-    Дополнительно цена медленно тянется к базовой, чтобы не улетать в космос.
-    Без сделок и без отклонения от базы цена стоит на месте.
-    """
+    """Цена двигается сделками и слабым случайным шумом. К базовой не возвращается."""
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT id, base_price, price, hype FROM memes")
         now = int(time.time())
         for row in rows:
-            base = row["base_price"]
-            price = row["price"] + (base - row["price"]) * config.PRICE_REVERT
-            price = clamp(price, base)
+            drift = random.uniform(-config.PRICE_NOISE, config.PRICE_NOISE)
+            price = clamp(row["price"] * (1.0 + drift), row["base_price"])
             hype = int(row["hype"] * 0.99)
             await db.execute(
                 "UPDATE memes SET prev_price=?, price=?, hype=? WHERE id=?",
