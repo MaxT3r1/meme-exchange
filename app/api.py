@@ -186,6 +186,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "withdraw_fee": config.WITHDRAW_FEE,
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
         "unlimited": user["tg_id"] == config.OWNER_TG_ID,
+        "click_reward": config.CLICK_REWARD,
     }
 
 
@@ -318,6 +319,19 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "candles": candles,
         "period": period,
     }
+
+
+@app.post("/api/click")
+async def click(user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+            (config.CLICK_REWARD, user["id"]),
+        )
+        await db.commit()
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+
+    return {"ok": True, "reward": config.CLICK_REWARD, "balance": rows[0]["balance"]}
 
 
 @app.get("/api/meme/{meme_id}/icon")

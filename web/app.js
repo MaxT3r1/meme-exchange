@@ -29,6 +29,9 @@ let withdrawMin = 100;
 let withdrawFee = 0.02;
 let unlimited = false;
 let createIconData = '';
+let clickCount = 0;
+let clickEarned = 0;
+let clickReward = 0.001;
 let detailId = null;
 let refreshing = false;
 let trade = null;
@@ -81,6 +84,7 @@ async function loadMe() {
   withdrawMin = me.withdraw_min_stars || 100;
   withdrawFee = me.withdraw_fee ?? 0.02;
   unlimited = !!me.unlimited;
+  clickReward = me.click_reward || 0.001;
   document.getElementById('balance').textContent = unlimited ? '∞' : fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -227,21 +231,45 @@ function topHTML(d) {
       </div>`).join('')}</div>`;
 }
 
-function styleHTML(d) {
-  return `<div class="section-title">Стиль</div>
-    <div class="cards">${d.items.map((c) => `
-      <div class="card">
-        <div class="row">
-          <div class="grow">
-            <div class="title">${esc(c.title)}</div>
-            <div class="sub">${esc(c.description)}</div>
-          </div>
-          <button class="btn buy" ${c.owned ? 'disabled' : ''} onclick="doCosmetic('${c.code}')">
-            ${c.owned ? 'есть' : c.price_stars + ' ⭐'}
-          </button>
-        </div>
-      </div>`).join('')}</div>
-    <div class="note">${esc(d.note)}</div>`;
+function clickerHTML() {
+  return `<div class="section-title">Кликер <span>${fmt(clickReward)} DROSS за клик</span></div>
+    <div class="clicker">
+      <button class="click-btn" onclick="doClick(event)">КЛИК</button>
+      <div class="click-stats">
+        <div><span>За сессию</span><b id="click-earned">${fmt(clickEarned)}</b></div>
+        <div><span>Кликов</span><b id="click-count">${clickCount}</b></div>
+      </div>
+    </div>
+    <div class="note">Каждый клик начисляет ${fmt(clickReward)} DROSS на баланс.</div>`;
+}
+
+async function doClick(event) {
+  const btn = event.currentTarget;
+  btn.classList.add('pressed');
+  setTimeout(() => btn.classList.remove('pressed'), 80);
+
+  try {
+    const r = await api('/click', { method: 'POST' });
+    clickCount += 1;
+    clickEarned = Math.round((clickEarned + r.reward) * 1e6) / 1e6;
+
+    const earnedEl = document.getElementById('click-earned');
+    const countEl = document.getElementById('click-count');
+    if (earnedEl) earnedEl.textContent = fmt(clickEarned);
+    if (countEl) countEl.textContent = clickCount;
+
+    if (me) me.balance = r.balance;
+    document.getElementById('balance').textContent = unlimited ? '∞' : fmt(r.balance);
+    floatPlus(btn);
+  } catch (e) { toast(e.message, true); }
+}
+
+function floatPlus(btn) {
+  const el = document.createElement('span');
+  el.className = 'click-plus';
+  el.textContent = '+' + fmt(clickReward);
+  btn.appendChild(el);
+  setTimeout(() => el.remove(), 650);
 }
 
 /* ---------- meme detail ---------- */
@@ -603,8 +631,8 @@ async function render() {
     createIconData = '';
     view.innerHTML = createHTML();
     updateCreatePreview();
-  } else {
-    view.innerHTML = styleHTML(await api('/cosmetics'));
+  } else if (tab === 'clicker') {
+    view.innerHTML = clickerHTML();
   }
 }
 
@@ -769,12 +797,6 @@ async function doHype(id) {
     toast('Популярность +1 🔥');
     await loadMe();
     await render();
-  } catch (e) { toast(e.message, true); }
-}
-
-async function doCosmetic(code) {
-  try {
-    await api('/cosmetics/buy', { method: 'POST', body: JSON.stringify({ code }) });
   } catch (e) { toast(e.message, true); }
 }
 

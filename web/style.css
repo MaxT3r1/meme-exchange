@@ -249,6 +249,31 @@ main {
   .modal-backdrop { align-items: center; }
 }
 
+/* ---------- clicker ---------- */
+.clicker { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 28px 0 10px; }
+.click-btn {
+  width: 220px; height: 220px; border-radius: 50%;
+  border: 2px solid var(--green-dim);
+  background: radial-gradient(circle at 50% 38%, rgba(107, 255, 107, .18), rgba(7, 10, 7, .92));
+  color: var(--green); font: inherit; font-size: 28px; font-weight: 700; letter-spacing: 2px;
+  cursor: pointer; position: relative; box-shadow: 0 0 40px rgba(107, 255, 107, .15);
+  transition: transform .08s; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.click-btn:active, .click-btn.pressed { transform: scale(.94); }
+.click-stats { display: flex; gap: 10px; width: 100%; max-width: 420px; }
+.click-stats div { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; text-align: center; }
+.click-stats span { display: block; color: var(--dim); font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
+.click-stats b { font-size: 18px; color: var(--green); }
+.click-plus {
+  position: absolute; left: 50%; top: 28%; transform: translateX(-50%);
+  color: var(--green); font-size: 14px; pointer-events: none;
+  animation: clickfly .65s ease-out forwards;
+}
+@keyframes clickfly {
+  from { opacity: 1; transform: translate(-50%, 0); }
+  to { opacity: 0; transform: translate(-50%, -60px); }
+}
+
 /* ---------- tabs ---------- */
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; display: flex;

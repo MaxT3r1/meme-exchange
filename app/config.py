@@ -25,6 +25,7 @@ PRICE_NOISE = float(os.getenv("PRICE_NOISE", "0.002"))
 HISTORY_INTERVAL = int(os.getenv("HISTORY_INTERVAL", "300"))
 MAX_PRICE_MULT = float(os.getenv("MAX_PRICE_MULT", "1000000"))
 MIN_PRICE = float(os.getenv("MIN_PRICE", "0.00001"))
+CLICK_REWARD = float(os.getenv("CLICK_REWARD", "0.001"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
