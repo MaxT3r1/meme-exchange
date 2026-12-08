@@ -197,6 +197,11 @@ main {
 }
 .form input:focus, .form textarea:focus { border-color: var(--green-dim); }
 .form textarea { resize: vertical; }
+.form select {
+  font: inherit; font-size: 14px; color: var(--text);
+  background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px; outline: none; width: 100%;
+}
 #create-btn, #withdraw-btn { justify-self: center; width: min(420px, 100%); }
 
 /* ---------- trade modal ---------- */

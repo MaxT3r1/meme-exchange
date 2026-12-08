@@ -158,6 +158,17 @@ class WithdrawIn(BaseModel):
     stars: int = Field(ge=1, le=1_000_000)
 
 
+class TransferIn(BaseModel):
+    to: str = Field(min_length=1, max_length=64)
+    amount: float = Field(gt=0, le=1_000_000_000)
+
+
+class CoinTransferIn(BaseModel):
+    to: str = Field(min_length=1, max_length=64)
+    meme_id: int
+    amount: int = Field(gt=0, le=1_000_000_000)
+
+
 class DraftIn(BaseModel):
     ticker: str
     title: str
@@ -611,6 +622,27 @@ async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
     }
 
 
+async def find_recipient(db, raw: str, sender_id: int) -> dict:
+    value = (raw or "").strip()
+    if value.startswith("@"):
+        rows = await db.execute_fetchall(
+            "SELECT * FROM users WHERE LOWER(username)=LOWER(?)", (value[1:],)
+        )
+    elif value.isdigit():
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (int(value),))
+    else:
+        rows = await db.execute_fetchall(
+            "SELECT * FROM users WHERE LOWER(username)=LOWER(?)", (value,)
+        )
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="Получатель не найден. Пусть он откроет бота.")
+    recipient = dict(rows[0])
+    if recipient["id"] == sender_id:
+        raise HTTPException(status_code=400, detail="Нельзя перевести самому себе")
+    return recipient
+
+
 @app.get("/api/portfolio")
 async def portfolio(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -621,6 +653,15 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
             (user["id"],),
         )
         values = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+        transfers = await db.execute_fetchall(
+            "SELECT t.*, uf.username AS from_name, ut.username AS to_name, m.title AS meme_title "
+            "FROM transfers t "
+            "LEFT JOIN users uf ON uf.id = t.from_user "
+            "LEFT JOIN users ut ON ut.id = t.to_user "
+            "LEFT JOIN memes m ON m.id = t.meme_id "
+            "WHERE t.from_user=? OR t.to_user=? ORDER BY t.id DESC LIMIT 10",
+            (user["id"], user["id"]),
+        )
 
     items = []
     total_value = 0.0
@@ -648,13 +689,94 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
     balance = values[0]["balance"]
     return {
         "items": items,
+        "user_id": user["id"],
         "balance": balance,
         "total_value": round(total_value, 6),
         "invested": round(invested, 6),
         "profit": round(total_value - invested, 6),
         "net_worth": round(balance + total_value, 6),
         "withdrawals": await withdrawals.list_withdrawals(user["id"]),
+        "transfers": [dict(row) for row in transfers],
     }
+
+
+@app.post("/api/wallet/transfer")
+async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) -> dict:
+    amount = round(float(data.amount), 6)
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Сумма должна быть больше нуля")
+
+    async with get_db() as db:
+        recipient = await find_recipient(db, data.to, user["id"])
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        sender = dict(rows[0])
+        if sender["balance"] < amount:
+            raise HTTPException(status_code=400, detail="Недостаточно DROSS")
+
+        await db.execute(
+            "UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?",
+            (amount, sender["id"]),
+        )
+        await db.execute(
+            "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+            (amount, recipient["id"]),
+        )
+        await db.execute(
+            "INSERT INTO transfers(from_user, to_user, kind, amount) VALUES(?,?,?,?)",
+            (sender["id"], recipient["id"], "dross", amount),
+        )
+        await db.commit()
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (sender["id"],))
+
+    return {
+        "ok": True,
+        "balance": rows[0]["balance"],
+        "to": recipient.get("username") or recipient.get("first_name"),
+    }
+
+
+@app.post("/api/wallet/transfer-coin")
+async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        recipient = await find_recipient(db, data.to, user["id"])
+
+        rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Монета не найдена")
+        meme = dict(rows[0])
+
+        holdings = await db.execute_fetchall(
+            "SELECT * FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], data.meme_id)
+        )
+        if not holdings or holdings[0]["amount"] < data.amount:
+            raise HTTPException(status_code=400, detail="Недостаточно монет")
+
+        left = holdings[0]["amount"] - data.amount
+        if left == 0:
+            await db.execute(
+                "DELETE FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], data.meme_id)
+            )
+        else:
+            await db.execute(
+                "UPDATE holdings SET amount=? WHERE user_id=? AND meme_id=?",
+                (left, user["id"], data.meme_id),
+            )
+
+        await db.execute(
+            "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
+            "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)"
+            "/(holdings.amount+excluded.amount), "
+            "amount=holdings.amount+excluded.amount",
+            (recipient["id"], data.meme_id, data.amount, meme["price"]),
+        )
+        await db.execute(
+            "INSERT INTO transfers(from_user, to_user, kind, meme_id, amount) VALUES(?,?,?,?,?)",
+            (user["id"], recipient["id"], "coin", data.meme_id, data.amount),
+        )
+        await db.commit()
+
+    return {"ok": True, "to": recipient.get("username") or recipient.get("first_name")}
 
 
 @app.get("/api/leaderboard")

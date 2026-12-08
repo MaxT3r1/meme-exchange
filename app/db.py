@@ -109,6 +109,16 @@ CREATE TABLE IF NOT EXISTS meme_icons (
     data        TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS transfers (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_user   INTEGER NOT NULL,
+    to_user     INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    meme_id     INTEGER,
+    amount      REAL NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS clickers (
     user_id     INTEGER PRIMARY KEY,
     power       INTEGER NOT NULL DEFAULT 1,

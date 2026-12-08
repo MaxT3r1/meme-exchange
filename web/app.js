@@ -187,7 +187,88 @@ function portfolioHTML(d) {
     </div>
     <div class="section-title">Портфель</div>
     <div class="cards">${items}</div>
-    ${withdrawHTML(d)}`;
+    ${withdrawHTML(d)}
+    ${walletHTML(d)}`;
+}
+
+function walletHTML(d) {
+  const options = (d.items || []).map((it) =>
+    `<option value="${it.id}">${it.emoji} ${esc(it.title)} (${it.amount})</option>`).join('');
+
+  const rows = (d.transfers || []).map((t) => {
+    const incoming = t.to_user === d.user_id;
+    const amount = t.kind === 'dross'
+      ? `${fmt(t.amount)} DROSS`
+      : `${fmt(t.amount)} ${esc(t.meme_title || 'монет')}`;
+    const who = incoming ? (t.from_name || 'игрок') : (t.to_name || 'игрок');
+    return `<div class="board-row">
+      <div class="grow"><span class="${incoming ? 'up' : 'down'}">${incoming ? '+' : '−'}${amount}</span> · ${esc(who)}</div>
+      <div class="sub">${esc((t.created_at || '').slice(0, 16))}</div>
+    </div>`;
+  }).join('');
+
+  return `<div class="section-title">Перевод DROSS</div>
+    <div class="form">
+      <label>Кому (@username или ID)
+        <input id="tr-to" placeholder="@username" autocomplete="off">
+      </label>
+      <label>Сумма DROSS
+        <input id="tr-amount" type="number" min="0.000001" step="0.001" placeholder="1000">
+      </label>
+      <button class="claim" id="tr-btn" onclick="submitTransfer()">Перевести DROSS</button>
+    </div>
+
+    <div class="section-title">Перевод монет</div>
+    <div class="form">
+      <label>Монета
+        <select id="ct-meme">${options || '<option value="">Нет монет</option>'}</select>
+      </label>
+      <label>Кому (@username или ID)
+        <input id="ct-to" placeholder="@username" autocomplete="off">
+      </label>
+      <label>Количество
+        <input id="ct-amount" type="number" min="1" step="1" placeholder="100">
+      </label>
+      <button class="claim" id="ct-btn" onclick="submitCoinTransfer()" ${options ? '' : 'disabled'}>Перевести монеты</button>
+    </div>
+
+    <div class="section-title">История переводов</div>
+    ${rows ? `<div class="board">${rows}</div>` : '<div class="empty">Переводов пока не было.</div>'}`;
+}
+
+async function submitTransfer() {
+  const to = document.getElementById('tr-to').value.trim();
+  const amount = parseFloat(document.getElementById('tr-amount').value);
+
+  if (!to) return toast('Укажи получателя', true);
+  if (!amount || amount <= 0) return toast('Сумма должна быть больше нуля', true);
+
+  try {
+    const r = await api('/wallet/transfer', { method: 'POST', body: JSON.stringify({ to, amount }) });
+    toast(`Переведено ${fmt(amount)} DROSS → ${r.to || to}`);
+    await loadMe();
+    await render();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function submitCoinTransfer() {
+  const to = document.getElementById('ct-to').value.trim();
+  const memeId = parseInt(document.getElementById('ct-meme').value, 10);
+  const amount = parseInt(document.getElementById('ct-amount').value, 10);
+
+  if (!to) return toast('Укажи получателя', true);
+  if (!memeId) return toast('Нет монет для перевода', true);
+  if (!amount || amount <= 0) return toast('Количество больше нуля', true);
+
+  try {
+    const r = await api('/wallet/transfer-coin', {
+      method: 'POST',
+      body: JSON.stringify({ to, meme_id: memeId, amount }),
+    });
+    toast(`Монеты переведены → ${r.to || to}`);
+    await loadMe();
+    await render();
+  } catch (e) { toast(e.message, true); }
 }
 
 function withdrawStatus(status) {
