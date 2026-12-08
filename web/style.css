@@ -101,9 +101,10 @@ main {
 .up { color: var(--green); }
 .down { color: var(--red); }
 
-.bottom { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); justify-content: space-between; }
-.owned { color: var(--dim); font-size: 11px; white-space: nowrap; }
-.actions { display: flex; gap: 6px; }
+.bottom { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; }
+.owned { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.actions { display: flex; gap: 6px; width: 100%; }
+.actions .btn { flex: 1; }
 
 .btn {
   font: inherit; font-size: 12px; padding: 7px 10px; border-radius: 8px;
