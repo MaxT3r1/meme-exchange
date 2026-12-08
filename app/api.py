@@ -91,7 +91,7 @@ def meme_payload(row: dict, owned: int = 0) -> dict:
         "owned": owned,
         "circulating": row["circulating"],
         "hype": row["hype"],
-        "market_cap": round(row["price"] * row.get("supply", 1000)),
+        "market_cap": round(row["price"] * row["circulating"]),
     }
 
 
@@ -189,7 +189,7 @@ async def market(user: dict = Depends(current_user)) -> dict:
     trending = sorted([item for item in payloads if item["hype"] > 0], key=lambda item: item["hype"], reverse=True)[:3]
     return {
         "memes": payloads,
-        "market_cap": round(sum(r["price"] * r["supply"] for r in rows)),
+        "market_cap": round(sum(r["price"] * r["circulating"] for r in rows)),
         "trending": trending,
     }
 
@@ -275,7 +275,7 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "change": round(change, 2),
         "supply": meme["supply"],
         "circulating": meme["circulating"],
-        "market_cap": round(meme["price"] * meme["supply"]),
+        "market_cap": round(meme["price"] * meme["circulating"]),
         "owned": owned,
         "value": round(owned * meme["price"], 2),
         "hype": meme["hype"],
@@ -300,7 +300,10 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if not unlimited and cost > u["balance"]:
             raise HTTPException(status_code=400, detail="Не хватает DROSS")
 
-        new_price = min(meme["price"] * (1 + min(0.01 * data.amount, 0.15)), meme["base_price"] * 8)
+        new_price = min(
+            meme["price"] * (1 + min(0.01 * data.amount, 0.15)),
+            meme["base_price"] * config.MAX_PRICE_MULT,
+        )
 
         if unlimited:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
@@ -357,7 +360,10 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         fee = round(gross * config.SELL_FEE)
         revenue = round(gross) - fee
         left = holding["amount"] - data.amount
-        new_price = max(meme["price"] * (1 - min(0.01 * data.amount, 0.15)), meme["base_price"] * 0.2)
+        new_price = max(
+            meme["price"] * (1 - min(0.01 * data.amount, 0.15)),
+            meme["base_price"] * config.MIN_PRICE_MULT,
+        )
 
         if left == 0:
             await db.execute("DELETE FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme["id"]))

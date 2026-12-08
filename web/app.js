@@ -264,9 +264,9 @@ function detailHTML(d) {
 
     <div class="summary">
       <div><span>Капитализация</span><b>${fmt(d.market_cap)}</b></div>
-      <div><span>Всего DROSS</span><b>${fmt(d.supply)}</b></div>
       <div><span>В обороте</span><b>${fmt(d.circulating)}</b></div>
       <div><span>У тебя</span><b>${d.owned} шт</b></div>
+      <div><span>Хайп</span><b>🔥 ${d.hype}</b></div>
     </div>
 
     <div class="actions wide">

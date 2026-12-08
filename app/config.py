@@ -23,6 +23,8 @@ HYPE_COST = int(os.getenv("HYPE_COST", "10"))
 TICK_SECONDS = int(os.getenv("TICK_SECONDS", "30"))
 PRICE_NOISE = float(os.getenv("PRICE_NOISE", "0.002"))
 HISTORY_INTERVAL = int(os.getenv("HISTORY_INTERVAL", "300"))
+MAX_PRICE_MULT = float(os.getenv("MAX_PRICE_MULT", "1000000"))
+MIN_PRICE_MULT = float(os.getenv("MIN_PRICE_MULT", "0.2"))
 
 # Создание своей валюты
 CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
@@ -33,7 +35,7 @@ DROSS_PER_STAR = int(os.getenv("DROSS_PER_STAR", "100"))
 SELL_FEE = float(os.getenv("SELL_FEE", "0.002"))
 WITHDRAW_MIN_STARS = int(os.getenv("WITHDRAW_MIN_STARS", "100"))
 WITHDRAW_FEE = float(os.getenv("WITHDRAW_FEE", "0.02"))
-CREATE_BASE_PRICE = int(os.getenv("CREATE_BASE_PRICE", "100"))
+CREATE_BASE_PRICE = int(os.getenv("CREATE_BASE_PRICE", "1"))
 CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "1000"))
 CREATOR_SHARE = float(os.getenv("CREATOR_SHARE", "0.1"))
 
