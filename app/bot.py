@@ -93,7 +93,7 @@ async def cmd_start(message: Message) -> None:
 async def cmd_rate(message: Message) -> None:
     await message.answer(
         f"💱 <b>Курс</b>: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n\n"
-        "Пополнить от 1000 DROSS: /buy",
+        "Пополнить без комиссии: /buy",
         parse_mode="HTML",
     )
 
@@ -113,6 +113,7 @@ async def ask_amount(message: Message, state: FSMContext) -> None:
     )
     await message.answer(
         f"💱 <b>Пополнение DROSS</b>\nКурс: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n"
+        "Без комиссии.\n"
         f"Минимум {MIN_TOPUP} DROSS.\n\n"
         "Напиши сумму DROSS (например, 5000) или выбери:",
         reply_markup=keyboard,
