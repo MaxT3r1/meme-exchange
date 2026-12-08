@@ -28,6 +28,25 @@ def _invalidate_candles(meme_id: int) -> None:
         _candle_cache.pop(key, None)
 
 
+async def expire_stale_drafts(db, user: dict) -> None:
+    """Отменяет незавершённые черновики старше 15 минут и возвращает депозит."""
+    rows = await db.execute_fetchall(
+        "SELECT * FROM currency_drafts WHERE user_id=? AND status='pending'"
+        " AND created_at < datetime('now','-15 minutes')",
+        (user["id"],),
+    )
+    for row in rows:
+        draft = dict(row)
+        if user["tg_id"] != config.OWNER_TG_ID and draft["deposit"] > 0:
+            await db.execute(
+                "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+                (draft["deposit"], user["id"]),
+            )
+        await db.execute("UPDATE currency_drafts SET status='cancelled' WHERE id=?", (draft["id"],))
+    if rows:
+        await db.commit()
+
+
 def prepare_icon(data_url: str) -> str | None:
     if not data_url:
         return None
@@ -696,17 +715,36 @@ async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
 @app.post("/api/currency/draft")
 async def currency_draft(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     ticker, title, emoji, description = parse_draft(data)
+    deposit = int(data.deposit or 0)
+    if deposit < config.CREATE_STARS_MIN_DEPOSIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Минимум {config.CREATE_STARS_MIN_DEPOSIT} DROSS депозита",
+        )
+
+    unlimited = user["tg_id"] == config.OWNER_TG_ID
+    cost = 0 if unlimited else deposit
 
     async with get_db() as db:
+        await expire_stale_drafts(db, user)
+        rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        u = dict(rows[0])
+        if u["balance"] < cost:
+            raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
+
         existing = await db.execute_fetchall(
             "SELECT id FROM currency_drafts WHERE user_id=? AND status='pending'", (user["id"],)
         )
         if existing:
             raise HTTPException(status_code=400, detail="У тебя уже есть незавершённое создание")
 
+        if cost:
+            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, u["id"]))
+
         cursor = await db.execute(
-            "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description) VALUES(?,?,?,?,?)",
-            (user["id"], ticker, title, emoji, description),
+            "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description, deposit)"
+            " VALUES(?,?,?,?,?,?)",
+            (user["id"], ticker, title, emoji, description, deposit),
         )
         draft_id = cursor.lastrowid
         await db.commit()
@@ -715,11 +753,40 @@ async def currency_draft(data: DraftIn, user: dict = Depends(current_user)) -> d
         invoice_url = await payments.create_currency_invoice(draft_id, title)
     except Exception as exc:  # noqa: BLE001
         async with get_db() as db:
+            if cost:
+                await db.execute(
+                    "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (cost, user["id"])
+                )
             await db.execute("UPDATE currency_drafts SET status='cancelled' WHERE id=?", (draft_id,))
             await db.commit()
         raise HTTPException(status_code=502, detail=f"Не удалось создать счёт: {exc}") from exc
 
-    return {"draft_id": draft_id, "invoice_url": invoice_url, "stars": config.CURRENCY_STARS}
+    return {
+        "draft_id": draft_id,
+        "invoice_url": invoice_url,
+        "stars": config.CURRENCY_STARS,
+        "deposit": deposit,
+    }
+
+
+@app.post("/api/currency/draft/{draft_id}/cancel")
+async def currency_draft_cancel(draft_id: int, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT * FROM currency_drafts WHERE id=? AND user_id=? AND status='pending'",
+            (draft_id, user["id"]),
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail="Черновик не найден")
+        draft = dict(rows[0])
+        if user["tg_id"] != config.OWNER_TG_ID and draft["deposit"] > 0:
+            await db.execute(
+                "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?",
+                (draft["deposit"], user["id"]),
+            )
+        await db.execute("UPDATE currency_drafts SET status='cancelled' WHERE id=?", (draft_id,))
+        await db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/currency/draft/{draft_id}")
@@ -746,17 +813,31 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
 async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     ticker, title, emoji, description = parse_draft(data)
     icon_data = prepare_icon(data.icon)
-    deposit = config.CREATE_MIN_CAP
-    cost = 0
+    deposit = int(data.deposit or 0)
+    if deposit < config.CREATE_DROSS_MIN:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Минимум {config.CREATE_DROSS_MIN} DROSS",
+        )
+
+    unlimited = user["tg_id"] == config.OWNER_TG_ID
+    cost = 0 if unlimited else deposit
 
     async with get_db() as db:
+        await expire_stale_drafts(db, user)
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
+        u = dict(rows[0])
+        if u["balance"] < cost:
+            raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
 
         existing = await db.execute_fetchall(
             "SELECT id FROM currency_drafts WHERE user_id=? AND status='pending'", (user["id"],)
         )
         if existing:
             raise HTTPException(status_code=400, detail="У тебя уже есть незавершённое создание")
+
+        if cost:
+            await db.execute("UPDATE users SET balance=ROUND(balance-?, 6) WHERE id=?", (cost, u["id"]))
 
         cursor = await db.execute(
             "INSERT INTO currency_drafts(user_id, ticker, title, emoji, description, deposit)"
@@ -768,6 +849,12 @@ async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user
 
     meme_id = await currency.finalize_draft(draft_id)
     if not meme_id:
+        if cost:
+            async with get_db() as db:
+                await db.execute(
+                    "UPDATE users SET balance=ROUND(balance+?, 6) WHERE id=?", (cost, user["id"])
+                )
+                await db.commit()
         raise HTTPException(status_code=500, detail="Не удалось создать валюту")
 
     price = max(deposit / config.CREATE_SUPPLY, config.MIN_PRICE)
@@ -779,7 +866,13 @@ async def currency_create_dross(data: DraftIn, user: dict = Depends(current_user
             )
             await db.commit()
 
-    return {"ok": True, "meme_id": meme_id, "cost": cost, "price": round(price, 6)}
+    return {
+        "ok": True,
+        "meme_id": meme_id,
+        "cost": cost,
+        "deposit": deposit,
+        "price": round(price, 6),
+    }
 
 
 @app.post("/api/withdraw")
