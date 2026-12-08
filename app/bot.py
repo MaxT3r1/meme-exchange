@@ -5,6 +5,9 @@ import time
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     BotCommand,
     CallbackQuery,
@@ -19,11 +22,16 @@ from aiogram.types import (
 from . import config
 from .currency import credit_dross, finalize_draft
 
-dp = Dispatcher()
+dp = Dispatcher(storage=MemoryStorage())
 
 bot_state: dict = {"started": False, "polling": False, "username": None, "error": None, "ts": None}
 
-BUY_PACKAGES = [50, 100, 250]
+MIN_TOPUP = 1000
+MAX_TOPUP = 100_000
+
+
+class BuyDross(StatesGroup):
+    waiting_amount = State()
 
 
 def main_keyboard() -> InlineKeyboardMarkup:
@@ -36,6 +44,31 @@ def main_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[button]])
 
 
+def stars_for(dross: int) -> int:
+    rate = config.DROSS_PER_STAR
+    return max(1, -(-dross // rate))
+
+
+async def send_topup_invoice(bot: Bot, chat_id: int, dross: int) -> None:
+    stars = stars_for(dross)
+    await bot.send_invoice(
+        chat_id=chat_id,
+        title="Пополнение DROSS",
+        description=f"{dross} DROSS за {stars} ⭐",
+        payload=f"dross:{dross}",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"{dross} DROSS", amount=stars)],
+    )
+
+
+def parse_amount(text: str) -> int | None:
+    cleaned = (text or "").strip().replace(" ", "").replace("_", "").replace(",", "")
+    if not cleaned.isdigit():
+        return None
+    return int(cleaned)
+
+
 @dp.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     await message.answer(
@@ -43,7 +76,7 @@ async def cmd_start(message: Message) -> None:
         "Мемы — это активы. Покупай, продавай, хайпуй и собирай редкие экземпляры.\n\n"
         "Валюта — <b>DROSS</b>. Заходи каждый день за бонусом и держи стрик.\n\n"
         "💱 Курс: 1 ⭐ = <b>{rate}</b> DROSS\n"
-        "Пополнить: /buy".format(rate=config.DROSS_PER_STAR),
+        "Пополнить от 1000 DROSS: /buy".format(rate=config.DROSS_PER_STAR),
         reply_markup=main_keyboard(),
         parse_mode="HTML",
     )
@@ -51,49 +84,95 @@ async def cmd_start(message: Message) -> None:
 
 @dp.message(Command("rate"))
 async def cmd_rate(message: Message) -> None:
-    rate = config.DROSS_PER_STAR
     await message.answer(
-        f"💱 <b>Курс</b>: 1 ⭐ = {rate} DROSS\n\n"
-        f"Пополнить DROSS: /buy",
+        f"💱 <b>Курс</b>: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n\n"
+        "Пополнить от 1000 DROSS: /buy",
         parse_mode="HTML",
     )
 
 
-@dp.message(Command("buy"))
-async def cmd_buy(message: Message) -> None:
-    rate = config.DROSS_PER_STAR
+async def ask_amount(message: Message, state: FSMContext) -> None:
+    await state.set_state(BuyDross.waiting_amount)
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=f"{stars} ⭐ → {stars * rate} DROSS", callback_data=f"buy:{stars}")]
-            for stars in BUY_PACKAGES
+            [
+                InlineKeyboardButton(text="1 000", callback_data="topup:1000"),
+                InlineKeyboardButton(text="5 000", callback_data="topup:5000"),
+                InlineKeyboardButton(text="10 000", callback_data="topup:10000"),
+            ],
+            [InlineKeyboardButton(text="Своя сумма", callback_data="topup:custom")],
+            [InlineKeyboardButton(text="Отмена", callback_data="topup:cancel")],
         ]
     )
     await message.answer(
-        f"💱 <b>Пополнение DROSS</b>\nКурс: 1 ⭐ = {rate} DROSS\n\nВыбери пакет:",
+        f"💱 <b>Пополнение DROSS</b>\nКурс: 1 ⭐ = {config.DROSS_PER_STAR} DROSS\n"
+        f"Минимум {MIN_TOPUP} DROSS.\n\n"
+        "Напиши сумму DROSS (например, 5000) или выбери:",
         reply_markup=keyboard,
         parse_mode="HTML",
     )
 
 
-@dp.callback_query(F.data.startswith("buy:"))
-async def on_buy(callback: CallbackQuery) -> None:
-    try:
-        stars = int(callback.data.split(":", 1)[1])
-    except ValueError:
+@dp.message(Command("buy"))
+async def cmd_buy(message: Message, state: FSMContext) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) > 1 and parts[1].strip():
+        amount = parse_amount(parts[1])
+        if amount is None:
+            await message.answer("Нужно число. Например: /buy 5000")
+            return
+        if not (MIN_TOPUP <= amount <= MAX_TOPUP):
+            await message.answer(f"Сумма от {MIN_TOPUP} до {MAX_TOPUP} DROSS.")
+            return
+        await send_topup_invoice(message.bot, message.chat.id, amount)
+        return
+
+    await ask_amount(message, state)
+
+
+@dp.callback_query(F.data.startswith("topup:"))
+async def on_topup(callback: CallbackQuery, state: FSMContext) -> None:
+    value = callback.data.split(":", 1)[1]
+    if value == "cancel":
+        await state.clear()
+        await callback.answer()
+        await callback.message.answer("Отменено")
+        return
+
+    if value == "custom":
+        await state.set_state(BuyDross.waiting_amount)
+        await callback.answer()
+        await callback.message.answer(f"Напиши сумму DROSS от {MIN_TOPUP}:")
+        return
+
+    amount = parse_amount(value)
+    if amount is None:
         await callback.answer("Ошибка", show_alert=True)
         return
 
-    dross = stars * config.DROSS_PER_STAR
+    await state.clear()
     await callback.answer()
-    await callback.bot.send_invoice(
-        chat_id=callback.from_user.id,
-        title="Покупка DROSS",
-        description=f"{dross} DROSS за {stars} ⭐",
-        payload=f"dross:{dross}",
-        provider_token="",
-        currency="XTR",
-        prices=[LabeledPrice(label=f"{dross} DROSS", amount=stars)],
-    )
+    await send_topup_invoice(callback.bot, callback.from_user.id, amount)
+
+
+@dp.message(BuyDross.waiting_amount, F.text)
+async def on_amount(message: Message, state: FSMContext) -> None:
+    text = (message.text or "").strip()
+    if text.startswith("/") or text.lower() in ("отмена", "cancel"):
+        await state.clear()
+        await message.answer("Отменено")
+        return
+
+    amount = parse_amount(text)
+    if amount is None:
+        await message.answer("Нужно число. Например: 5000")
+        return
+    if not (MIN_TOPUP <= amount <= MAX_TOPUP):
+        await message.answer(f"Сумма от {MIN_TOPUP} до {MAX_TOPUP} DROSS.")
+        return
+
+    await state.clear()
+    await send_topup_invoice(message.bot, message.chat.id, amount)
 
 
 @dp.pre_checkout_query()
@@ -143,7 +222,7 @@ async def start_bot() -> None:
             [
                 BotCommand(command="start", description="Открыть мем-биржу"),
                 BotCommand(command="rate", description="Курс DROSS к Stars"),
-                BotCommand(command="buy", description="Купить DROSS за звёзды"),
+                BotCommand(command="buy", description="Пополнить DROSS"),
             ]
         )
     except Exception:  # noqa: BLE001 - команды не критичны для работы
