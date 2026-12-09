@@ -176,7 +176,7 @@ function portfolioHTML(d) {
           ${coinIcon(it)}
           <div class="grow">
             <div class="title">${esc(it.title)}</div>
-            <div class="sub">${it.amount} шт · средняя ${fmt(it.avg_price)}</div>
+            <div class="sub">${it.amount} шт · средняя ${fmt(it.avg_price)}${it.hidden ? ' · <span class="down">скрыто модерацией</span>' : ''}</div>
           </div>
           <div class="pricebox">
             <div class="price">${fmt(it.value)}</div>
@@ -542,10 +542,11 @@ function detailHTML(d) {
       <div><span>Хайп</span><b>🔥 ${d.hype}</b></div>
     </div>
 
+    ${d.hidden ? '<div class="note">Валюта скрыта модерацией: покупка недоступна, продать свою долю можно.</div>' : ''}
     <div class="actions wide">
-      <button class="btn buy" onclick="openTrade(${d.id}, 'buy')">Купить</button>
+      ${d.hidden ? '' : `<button class="btn buy" onclick="openTrade(${d.id}, 'buy')">Купить</button>`}
       <button class="btn sell" onclick="openTrade(${d.id}, 'sell')">Продать</button>
-      <button class="btn hype" onclick="openHype(${d.id})">🔥 Хайп · ${hypeCost}</button>
+      ${d.hidden ? '' : `<button class="btn hype" onclick="openHype(${d.id})">🔥 Хайп · ${hypeCost}</button>`}
     </div>
     <button class="report-link" onclick="reportMeme(${d.id})">⚠️ Пожаловаться на валюту</button>`;
 }

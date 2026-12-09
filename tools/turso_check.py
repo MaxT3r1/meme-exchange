@@ -35,10 +35,16 @@ async def main() -> None:
         missing = required - set(names)
         if missing:
             raise RuntimeError(f"missing schema objects: {sorted(missing)}")
-        cols = await db.execute_fetchall("PRAGMA table_info(users)")
-        user_cols = {row["name"] for row in cols}
-        if "paid_balance" not in user_cols:
-            raise RuntimeError("users.paid_balance missing")
+        for table, required_cols in {
+            "users": {"paid_balance", "banned"},
+            "memes": {"hidden"},
+            "reports": {"status"},
+        }.items():
+            cols = await db.execute_fetchall(f"PRAGMA table_info({table})")
+            names = {row["name"] for row in cols}
+            missing_cols = required_cols - names
+            if missing_cols:
+                raise RuntimeError(f"{table} missing columns: {sorted(missing_cols)}")
 
     await currency.ensure_user(TEST_TG, "turso_check", "Check")
     async with dbmod.get_db() as db:

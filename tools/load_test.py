@@ -2,6 +2,7 @@
 
 Запуск против локального DEV_MODE=1 сервера:
   set LOAD_DB=data/test.db
+  set LOAD_SCENARIO=buy   # buy | sell | withdraw
   python tools/load_test.py
 """
 import asyncio
@@ -13,23 +14,27 @@ import time
 
 import aiohttp
 
-BASE = os.getenv("LOAD_BASE", "http://127.0.0.1:8052")
+BASE = os.getenv("LOAD_BASE", "http://127.0.0.1:8054")
 N = int(os.getenv("LOAD_N", "150"))
 DB = os.getenv("LOAD_DB", "")
+SCENARIO = os.getenv("LOAD_SCENARIO", "buy")
 
 
-def raise_balance() -> None:
+def prepare_balance() -> None:
     if not DB:
         return
     conn = sqlite3.connect(DB)
-    conn.execute("UPDATE users SET balance=1000000000000, paid_balance=0 WHERE tg_id=1")
+    conn.execute(
+        "UPDATE users SET balance=100000000000000, paid_balance=100000000000000"
+        " WHERE tg_id=1"
+    )
     conn.commit()
     conn.close()
 
 
 async def main() -> None:
-    raise_balance()
-    timeout = aiohttp.ClientTimeout(total=60)
+    prepare_balance()
+    timeout = aiohttp.ClientTimeout(total=90)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.get(BASE + "/api/market") as response:
             market = await response.json()
@@ -37,16 +42,29 @@ async def main() -> None:
             raise SystemExit("market is empty")
         meme_id = market["memes"][0]["id"]
 
-        async def buy():
-            started = time.perf_counter()
+        if SCENARIO == "sell":
             async with session.post(
-                BASE + "/api/buy", json={"meme_id": meme_id, "amount": 1}
+                BASE + "/api/buy", json={"meme_id": meme_id, "amount": N + 10}
             ) as response:
+                if response.status != 200:
+                    raise SystemExit(f"setup buy failed: {await response.text()}")
+
+        async def call():
+            started = time.perf_counter()
+            if SCENARIO == "buy":
+                request = session.post(BASE + "/api/buy", json={"meme_id": meme_id, "amount": 1})
+            elif SCENARIO == "sell":
+                request = session.post(BASE + "/api/sell", json={"meme_id": meme_id, "amount": 1})
+            elif SCENARIO == "withdraw":
+                request = session.post(BASE + "/api/withdraw", json={"stars": 100})
+            else:
+                raise SystemExit(f"unknown scenario: {SCENARIO}")
+            async with request as response:
                 await response.read()
                 return response.status, time.perf_counter() - started
 
         started = time.perf_counter()
-        results = await asyncio.gather(*[buy() for _ in range(N)])
+        results = await asyncio.gather(*[call() for _ in range(N)])
         total = time.perf_counter() - started
 
     latencies = sorted(latency for _, latency in results)
@@ -56,6 +74,7 @@ async def main() -> None:
     p50 = statistics.median(latencies)
     p95 = latencies[int(len(latencies) * 0.95) - 1]
     print(json.dumps({
+        "scenario": SCENARIO,
         "requests": N,
         "seconds": round(total, 2),
         "rps": round(N / total, 1),

@@ -346,7 +346,7 @@ def test_banned_user_blocked():
     run(scenario())
 
 
-def test_creation_recoups_stars_cost():
+def test_creation_payback_is_earned_dross_only():
     async def scenario():
         user = await make_user(balance_dross=0)
         async with dbmod.get_db() as db:
@@ -382,5 +382,46 @@ def test_hidden_meme_disappears_from_market():
         with pytest.raises(HTTPException) as exc:
             await api.meme_detail(1, "1d", user)
         assert exc.value.status_code == 404
+
+    run(scenario())
+
+
+def test_hidden_meme_cannot_be_bought_but_can_be_sold():
+    async def scenario():
+        user = await make_user(balance_dross=100_000)
+        owner = {**user, "tg_id": 7904089307}
+        await api.buy(api.TradeIn(meme_id=1, amount=5), user)
+        await api.admin_hide_meme(1, api.AdminHideIn(hidden=True), owner)
+
+        with pytest.raises(HTTPException) as exc:
+            await api.buy(api.TradeIn(meme_id=1, amount=1), user)
+        assert exc.value.status_code == 404
+
+        portfolio = await api.portfolio(user)
+        item = next(i for i in portfolio["items"] if i["id"] == 1)
+        assert item["hidden"] is True
+
+        board = await api.leaderboard(user)
+        me_row = next(r for r in board["rows"] if r["me"])
+        me_balance = (await api.me(user))["balance"]
+        assert abs(me_row["net_worth"] - me_balance) < 0.01  # скрытый мем не в капитале
+
+        await api.sell(api.TradeIn(meme_id=1, amount=5), user)
+
+    run(scenario())
+
+
+def test_report_close_hides_meme():
+    async def scenario():
+        user = await make_user()
+        owner = {**user, "tg_id": 7904089307}
+        await api.report_meme(api.ReportIn(meme_id=1, reason="спам"), user)
+        async with dbmod.get_db() as db:
+            report = await db.execute_fetchall("SELECT id FROM reports LIMIT 1")
+        await api.admin_report_close(report[0]["id"], None, owner)
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall("SELECT hidden FROM memes WHERE id=1")
+            rep = await db.execute_fetchall("SELECT status FROM reports WHERE id=?", (report[0]["id"],))
+        assert rows[0]["hidden"] == 1 and rep[0]["status"] == "closed"
 
     run(scenario())

@@ -196,6 +196,10 @@ class AdminHideIn(BaseModel):
     hidden: bool = True
 
 
+class CloseReportIn(BaseModel):
+    hide_meme: bool = True
+
+
 class ReportIn(BaseModel):
     meme_id: int
     reason: str = Field(min_length=3, max_length=200)
@@ -352,11 +356,12 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         if not rows:
             raise HTTPException(status_code=404, detail="Мем не найден")
         meme = dict(rows[0])
-        if meme.get("hidden") and user["tg_id"] != config.OWNER_TG_ID:
-            raise HTTPException(status_code=404, detail="Мем не найден")
         holdings = await db.execute_fetchall(
             "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
         )
+        owned = holdings[0]["amount"] if holdings else 0
+        if meme.get("hidden") and user["tg_id"] != config.OWNER_TG_ID and owned <= 0:
+            raise HTTPException(status_code=404, detail="Мем не найден")
         icons = await db.execute_fetchall("SELECT 1 AS has_icon FROM meme_icons WHERE meme_id=?", (meme_id,))
 
     candles = []
@@ -401,6 +406,7 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "rarity": meme["rarity"],
         "price": round(meme["price"], 6),
         "change": round(change, 2),
+        "hidden": bool(meme.get("hidden")),
         "supply": meme["supply"],
         "circulating": meme["circulating"],
         "market_cap": round(meme["price"] * meme["circulating"], 6),
@@ -569,6 +575,8 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if not rows:
             raise HTTPException(status_code=404, detail="Мем не найден")
         meme = dict(rows[0])
+        if meme.get("hidden") and user["tg_id"] != config.OWNER_TG_ID:
+            raise HTTPException(status_code=404, detail="Мем не найден")
 
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
         u = dict(rows[0])
@@ -856,6 +864,7 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
                 "avg_price": round(r["avg_price"], 6),
                 "price": round(r["price"], 6),
                 "value": round(value, 6),
+                "hidden": bool(r.get("hidden")),
                 "has_icon": bool(r.get("has_icon")),
             }
         )
@@ -1066,7 +1075,8 @@ async def leaderboard(user: dict = Depends(current_user)) -> dict:
         users = await db.execute_fetchall("SELECT id, tg_id, first_name, username, balance FROM users")
         holdings = await db.execute_fetchall(
             "SELECT h.user_id, SUM(h.amount * m.price) AS value FROM holdings h "
-            "JOIN memes m ON m.id = h.meme_id GROUP BY h.user_id"
+            "JOIN memes m ON m.id = h.meme_id WHERE COALESCE(m.hidden,0)=0"
+            " GROUP BY h.user_id"
         )
 
     values = {row["user_id"]: row["value"] or 0 for row in holdings}
@@ -1308,15 +1318,26 @@ async def admin_reports(user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/admin/reports/{report_id}/close")
-async def admin_report_close(report_id: int, user: dict = Depends(current_user)) -> dict:
+async def admin_report_close(
+    report_id: int,
+    data: CloseReportIn | None = None,
+    user: dict = Depends(current_user),
+) -> dict:
     if user["tg_id"] != config.OWNER_TG_ID:
         raise HTTPException(status_code=403, detail="Только для владельца")
+    hide = True if data is None else data.hide_meme
     async with get_db() as db:
-        cursor = await db.execute("UPDATE reports SET status='closed' WHERE id=?", (report_id,))
+        rows = await db.execute_fetchall("SELECT meme_id FROM reports WHERE id=?", (report_id,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Жалоба не найдена")
+        await db.execute("UPDATE reports SET status='closed' WHERE id=?", (report_id,))
+        meme_id = rows[0]["meme_id"]
+        if hide and meme_id:
+            await db.execute("UPDATE memes SET hidden=1 WHERE id=?", (meme_id,))
         await db.commit()
-    if cursor.rowcount != 1:
-        raise HTTPException(status_code=404, detail="Жалоба не найдена")
-    return {"ok": True}
+    if hide and meme_id:
+        _invalidate_candles(meme_id)
+    return {"ok": True, "hidden": bool(hide and meme_id), "meme_id": meme_id}
 
 
 @app.post("/api/admin/ban")

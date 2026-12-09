@@ -221,11 +221,46 @@ async def cmd_reportclose(message: Message) -> None:
         await message.answer("Формат: /reportclose ID")
         return
     async with get_db() as db:
-        cursor = await db.execute(
-            "UPDATE reports SET status='closed' WHERE id=?", (int(parts[1]),)
+        rows = await db.execute_fetchall(
+            "SELECT meme_id FROM reports WHERE id=?", (int(parts[1]),)
         )
+        if not rows:
+            await message.answer("Жалоба не найдена.")
+            return
+        await db.execute("UPDATE reports SET status='closed' WHERE id=?", (int(parts[1]),))
+        await db.execute("UPDATE memes SET hidden=1 WHERE id=?", (rows[0]["meme_id"],))
         await db.commit()
-    await message.answer("Жалоба закрыта." if cursor.rowcount else "Жалоба не найдена.")
+    await message.answer("Жалоба закрыта, валюта скрыта. Вернуть: /unhide MEME_ID")
+
+
+@dp.message(Command("hide"))
+async def cmd_hide(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.answer("Формат: /hide MEME_ID")
+        return
+    async with get_db() as db:
+        cursor = await db.execute("UPDATE memes SET hidden=1 WHERE id=?", (int(parts[1]),))
+        await db.commit()
+    await message.answer("Скрыто." if cursor.rowcount else "Мем не найден.")
+
+
+@dp.message(Command("unhide"))
+async def cmd_unhide(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.answer("Формат: /unhide MEME_ID")
+        return
+    async with get_db() as db:
+        cursor = await db.execute("UPDATE memes SET hidden=0 WHERE id=?", (int(parts[1]),))
+        await db.commit()
+    await message.answer("Возвращено на рынок." if cursor.rowcount else "Мем не найден.")
 
 
 @dp.message(Command("ban"))
