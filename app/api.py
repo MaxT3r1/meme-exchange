@@ -187,6 +187,10 @@ class CoinTransferIn(BaseModel):
     amount: int = Field(gt=0, le=1_000_000_000)
 
 
+class CosmeticIn(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+
+
 class AdminBanIn(BaseModel):
     tg_id: int
     banned: bool = True
@@ -855,6 +859,15 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
         values = await db.execute_fetchall(
             "SELECT balance, paid_balance FROM users WHERE id=?", (user["id"],)
         )
+        cosmetics_rows = await db.execute_fetchall(
+            "SELECT * FROM cosmetics WHERE price_dross > 0 ORDER BY price_dross"
+        )
+        owned_codes = {
+            r["code"]
+            for r in await db.execute_fetchall(
+                "SELECT code FROM purchases WHERE user_id=?", (user["id"],)
+            )
+        }
         transfers = await db.execute_fetchall(
             "SELECT t.*, uf.username AS from_name, ut.username AS to_name, m.title AS meme_title "
             "FROM transfers t "
@@ -942,6 +955,16 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
         "net_worth": round(balance + total_value, 6),
         "withdrawals": await withdrawals.list_withdrawals(user["id"]),
         "transfers": [dict(row) for row in transfers],
+        "cosmetics": [
+            {
+                "code": r["code"],
+                "title": r["title"],
+                "description": r["description"],
+                "price_dross": r["price_dross"],
+                "owned": r["code"] in owned_codes,
+            }
+            for r in cosmetics_rows
+        ],
     }
 
 
@@ -1175,7 +1198,9 @@ async def leaderboard(user: dict = Depends(current_user)) -> dict:
 @app.get("/api/cosmetics")
 async def cosmetics(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
-        rows = await db.execute_fetchall("SELECT * FROM cosmetics ORDER BY price_stars")
+        rows = await db.execute_fetchall(
+            "SELECT * FROM cosmetics WHERE price_dross > 0 ORDER BY price_dross"
+        )
         owned = await db.execute_fetchall("SELECT code FROM purchases WHERE user_id=?", (user["id"],))
     owned_codes = {r["code"] for r in owned}
     return {
@@ -1185,17 +1210,62 @@ async def cosmetics(user: dict = Depends(current_user)) -> dict:
                 "title": r["title"],
                 "description": r["description"],
                 "price_stars": r["price_stars"],
+                "price_dross": r["price_dross"],
                 "owned": r["code"] in owned_codes,
             }
             for r in rows
         ],
-        "note": "Оплата через Telegram Stars подключится на следующем шаге.",
+        "note": "Косметика покупается за DROSS и сгорает — это сток внутриигровой валюты.",
     }
 
 
 @app.post("/api/cosmetics/buy")
-async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
-    raise HTTPException(status_code=501, detail="Оплата Stars ещё не подключена")
+@rate_limit("cosmetic", 10)
+@money_operation
+async def cosmetics_buy(data: CosmeticIn, user: dict = Depends(current_user)) -> dict:
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT * FROM cosmetics WHERE code=?", (data.code,))
+        if not rows:
+            raise HTTPException(status_code=404, detail="Товар не найден")
+        item = dict(rows[0])
+        cost = int(item["price_dross"] or 0)
+        if cost <= 0:
+            raise HTTPException(status_code=400, detail="Товар недоступен")
+        owned = await db.execute_fetchall(
+            "SELECT 1 FROM purchases WHERE user_id=? AND code=?", (user["id"], data.code)
+        )
+        if owned:
+            raise HTTPException(status_code=400, detail="Уже куплено")
+
+        cost_micro = to_micro(cost)
+        cursor = await db.execute(
+            "UPDATE users SET balance=balance-?,"
+            " paid_balance=paid_balance-MIN(paid_balance, ?)"
+            " WHERE id=? AND balance>=?",
+            (cost_micro, cost_micro, user["id"], cost_micro),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
+        try:
+            await db.execute(
+                "INSERT INTO purchases(user_id, code) VALUES(?,?)", (user["id"], data.code)
+            )
+            await db.commit()
+        except Exception:  # noqa: BLE001
+            if config.TURSO_URL:
+                await db.execute(
+                    "UPDATE users SET balance=balance+?, paid_balance=paid_balance+?"
+                    " WHERE id=?",
+                    (cost_micro, cost_micro, user["id"]),
+                )
+                await db.commit()
+            else:
+                await db.rollback()
+            raise
+        values = await db.execute_fetchall(
+            "SELECT balance FROM users WHERE id=?", (user["id"],)
+        )
+    return {"ok": True, "code": data.code, "balance": from_micro(values[0]["balance"])}
 
 
 @app.post("/api/currency/draft")
@@ -1383,6 +1453,24 @@ async def admin_reports(user: dict = Depends(current_user)) -> dict:
             " ORDER BY r.id DESC LIMIT 50"
         )
     return {"reports": [dict(row) for row in rows]}
+
+
+@app.get("/api/admin/memes")
+async def admin_memes(user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT m.id, m.title, m.slug, m.supply, m.circulating, m.hidden,"
+            " m.creator_id, u.tg_id AS creator_tg, u.username,"
+            " (SELECT amount FROM holdings h WHERE h.user_id=m.creator_id"
+            "  AND h.meme_id=m.id) AS creator_holding,"
+            " (SELECT total-released FROM locked_holdings l WHERE l.user_id=m.creator_id"
+            "  AND l.meme_id=m.id) AS creator_locked"
+            " FROM memes m LEFT JOIN users u ON u.id=m.creator_id"
+            " WHERE m.slug LIKE 'user-%' ORDER BY m.id DESC LIMIT 200"
+        )
+    return {"memes": [dict(row) for row in rows]}
 
 
 @app.get("/api/admin/withdrawals")

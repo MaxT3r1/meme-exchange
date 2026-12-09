@@ -528,3 +528,52 @@ def test_concurrent_vesting_release_does_not_double():
         assert abs(meme[0]["circulating"] - 6_000_000) <= 10
 
     run(scenario())
+
+
+def test_cosmetic_purchase_is_sink():
+    async def scenario():
+        user = await make_user(balance_dross=10_000)
+        result = await api.cosmetics_buy(api.CosmeticIn(code="theme-blood"), user)
+        assert result["ok"] is True
+        assert result["balance"] == 5_000
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT 1 FROM purchases WHERE user_id=? AND code='theme-blood'",
+                (user["id"],),
+            )
+        assert rows
+        with pytest.raises(HTTPException) as exc:
+            await api.cosmetics_buy(api.CosmeticIn(code="theme-blood"), user)
+        assert exc.value.status_code == 400
+
+    run(scenario())
+
+
+def test_release_uses_creation_price():
+    async def scenario():
+        user = await make_user(balance_dross=0)
+        async with dbmod.get_db() as db:
+            cursor = await db.execute(
+                "INSERT INTO currency_drafts(user_id, ticker, title, emoji, deposit)"
+                " VALUES(?,?,?,?,?)",
+                (user["id"], "AVG1", "Avg", "🪙", api.config.CREATE_STARS_CAP),
+            )
+            draft = cursor.lastrowid
+            await db.commit()
+        meme_id = await currency.finalize_draft(draft)
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "UPDATE locked_holdings SET start_ts=?, end_ts=?"
+                " WHERE user_id=? AND meme_id=?",
+                (int(time.time()) - 100, int(time.time()) - 1, user["id"], meme_id),
+            )
+            await db.commit()
+            await currency.release_locked(db, user["id"], meme_id)
+            row = await db.execute_fetchall(
+                "SELECT avg_price FROM holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
+        expected = api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY
+        assert abs(row[0]["avg_price"] - expected) < 1e-9
+
+    run(scenario())

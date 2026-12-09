@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS cosmetics (
     code        TEXT PRIMARY KEY,
     title       TEXT NOT NULL,
     description TEXT,
-    price_stars INTEGER NOT NULL
+    price_stars INTEGER NOT NULL,
+    price_dross INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS purchases (
@@ -193,10 +194,10 @@ SEED_MEMES = [
 ]
 
 SEED_COSMETICS = [
-    ("theme-blood",   "Кровавый терминал", "Красная подсветка интерфейса", 150),
-    ("theme-matrix",  "Матрица",           "Зелёные цифры на фоне",        150),
-    ("frame-skull",   "Рамка черепа",      "Значок рядом с ником в топе",  100),
-    ("title-whale",   "Титул «Кит»",       "Подпись под ником в топе",     200),
+    ("theme-blood",   "Кровавый терминал", "Красная подсветка интерфейса", 150, 5000),
+    ("theme-matrix",  "Матрица",           "Зелёные цифры на фоне",        150, 5000),
+    ("frame-skull",   "Рамка черепа",      "Значок рядом с ником в топе",  100, 15000),
+    ("title-whale",   "Титул «Кит»",       "Подпись под ником в топе",     200, 25000),
 ]
 
 
@@ -307,6 +308,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE users ADD COLUMN paid_balance INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE withdrawal_notifications ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'",
+        "ALTER TABLE cosmetics ADD COLUMN price_dross INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE memes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
     ):
         try:
@@ -350,10 +352,16 @@ async def _prepare(db) -> None:
                 (slug, title, emoji, theme, rarity, base, base, base),
             )
 
-    for code, title, desc, stars in SEED_COSMETICS:
+    for code, title, desc, stars, dross in SEED_COSMETICS:
         await db.execute(
-            "INSERT OR IGNORE INTO cosmetics(code, title, description, price_stars) VALUES(?,?,?,?)",
-            (code, title, desc, stars),
+            "INSERT OR IGNORE INTO cosmetics(code, title, description, price_stars, price_dross)"
+            " VALUES(?,?,?,?,?)",
+            (code, title, desc, stars, dross),
+        )
+        await db.execute(
+            "UPDATE cosmetics SET price_dross=? WHERE code=?"
+            " AND (price_dross IS NULL OR price_dross=0)",
+            (dross, code),
         )
 
     await db.execute(

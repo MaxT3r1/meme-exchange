@@ -144,10 +144,14 @@ async def release_locked(db, user_id: int, meme_id: int | None = None) -> None:
         if cursor.rowcount != 1:
             # Другой запрос уже разблокировал этот шаг.
             continue
+        meta = await db.execute_fetchall(
+            "SELECT base_price FROM memes WHERE id=?", (row["meme_id"],)
+        )
+        creation_price = float(meta[0]["base_price"]) if meta else 0.0
         await db.execute(
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
             "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
-            (user_id, row["meme_id"], unlock, 0),
+            (user_id, row["meme_id"], unlock, creation_price),
         )
         await db.execute(
             "UPDATE memes SET circulating=circulating+? WHERE id=?",

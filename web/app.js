@@ -200,7 +200,8 @@ function portfolioHTML(d) {
     <div class="section-title">Портфель</div>
     <div class="cards">${items}</div>
     ${withdrawalsEnabled ? withdrawHTML(d) : complianceNote()}
-    ${walletHTML(d)}`;
+    ${walletHTML(d)}
+    ${cosmeticsHTML(d.cosmetics)}`;
 }
 
 function complianceNote() {
@@ -226,6 +227,33 @@ async function deleteAccount() {
     await api('/account/delete', { method: 'POST', body: JSON.stringify({ confirm: true }) });
     toast('Аккаунт удалён');
     setTimeout(() => { if (tg && tg.close) tg.close(); }, 1200);
+  } catch (e) { toast(e.message, true); }
+}
+
+function cosmeticsHTML(items) {
+  if (!items || !items.length) return '';
+  const cards = items.map((c) => `<div class="card">
+      <div class="row">
+        <div class="grow">
+          <div class="title">${esc(c.title)}</div>
+          <div class="sub">${esc(c.description || '')}</div>
+        </div>
+        <b>${fmt(c.price_dross)} DROSS</b>
+      </div>
+      <button class="claim" onclick="buyCosmetic('${esc(c.code)}')" ${c.owned ? 'disabled' : ''}>
+        ${c.owned ? 'Куплено' : `Купить за ${fmt(c.price_dross)} DROSS`}
+      </button>
+    </div>`).join('');
+  return `<div class="section-title">Стиль <span>сток DROSS</span></div>
+    <div class="cards">${cards}</div>`;
+}
+
+async function buyCosmetic(code) {
+  try {
+    await api('/cosmetics/buy', { method: 'POST', body: JSON.stringify({ code }) });
+    toast('Куплено');
+    await loadMe();
+    await render();
   } catch (e) { toast(e.message, true); }
 }
 
