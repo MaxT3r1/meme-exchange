@@ -334,3 +334,24 @@ def test_banned_user_blocked():
         assert exc.value.status_code == 403
 
     run(scenario())
+
+
+def test_creation_recoups_stars_cost():
+    async def scenario():
+        user = await make_user(balance_dross=0)
+        async with dbmod.get_db() as db:
+            cursor = await db.execute(
+                "INSERT INTO currency_drafts(user_id, ticker, title, emoji, deposit)"
+                " VALUES(?,?,?,?,?)",
+                (user["id"], "PAY1", "Payback", "🪙", api.config.CREATE_STARS_CAP),
+            )
+            draft_id = cursor.lastrowid
+            await db.commit()
+        meme_id = await currency.finalize_draft(draft_id)
+        assert meme_id
+        await api.sell(api.TradeIn(meme_id=meme_id, amount=api.config.CREATE_SUPPLY), user)
+        proceeds = await get_balance(user["id"])
+        stars_value = api.config.CURRENCY_STARS * api.config.DROSS_PER_STAR
+        assert proceeds > stars_value
+
+    run(scenario())
