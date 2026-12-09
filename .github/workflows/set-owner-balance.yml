@@ -1,0 +1,26 @@
+name: set-owner-balance
+
+on:
+  workflow_dispatch:
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    env:
+      TURSO_URL: ${{ secrets.TURSO_URL }}
+      TURSO_TOKEN: ${{ secrets.TURSO_TOKEN }}
+      OWNER_TG_ID: "7904089307"
+      BOT_TOKEN: "000:invalid"
+      DEV_MODE: "0"
+      SEED_MEMES: "0"
+      OWNER_BALANCE_DROSS: "10000"
+      CONFIRM_SET_BALANCE: "YES"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Set owner balance
+        run: python tools/set_owner_balance.py
