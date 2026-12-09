@@ -283,6 +283,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "click_reward": config.CLICK_REWARD,
         "trade_depth": config.TRADE_DEPTH,
         "max_trade_impact": config.MAX_TRADE_IMPACT,
+        "min_price": config.MIN_PRICE,
     }
 
 

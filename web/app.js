@@ -53,6 +53,7 @@ let clickEarned = 0;
 let clickReward = 0.001;
 let tradeDepth = 10000;
 let maxTradeImpact = 0.9;
+let minPrice = 0.0001;
 let clickerState = null;
 let lastClickAt = 0;
 let priceHistoryLocal = {};
@@ -118,6 +119,7 @@ async function loadMe() {
   clickReward = me.click_reward || 0.001;
   tradeDepth = me.trade_depth || 10000;
   maxTradeImpact = me.max_trade_impact || 0.9;
+  minPrice = me.min_price || 0.0001;
   document.getElementById('balance').textContent = unlimited ? '∞' : fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -906,15 +908,29 @@ async function render() {
 
 /* ---------- trade modal ---------- */
 
+function tradeFill(price, amount, side) {
+  const impact = Math.min(amount / (amount + tradeDepth), maxTradeImpact);
+  const next = side === 'buy'
+    ? price * (1 + impact)
+    : Math.max(price * (1 - impact), minPrice);
+  return (price + next) / 2;
+}
+
+function buyCost(price, amount) {
+  return tradeFill(price, amount, 'buy') * amount;
+}
+
+function sellRevenue(price, amount) {
+  return tradeFill(price, amount, 'sell') * amount * (1 - sellFee);
+}
+
 function maxBuyAmount(price, remaining) {
-  const balance = me ? me.balance : 0;
+  const balance = (me ? me.balance : 0) * 0.995;
   let lo = 0;
   let hi = Math.max(0, Math.min(1000000000, remaining));
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    const impact = Math.min(mid / (mid + tradeDepth), maxTradeImpact);
-    const fill = (price + price * (1 + impact)) / 2;
-    if (fill * mid <= balance) lo = mid; else hi = mid - 1;
+    if (buyCost(price, mid) <= balance) lo = mid; else hi = mid - 1;
   }
   return lo;
 }
@@ -1023,8 +1039,8 @@ function updateTrade() {
   input.value = amount;
 
   const total = t.side === 'buy'
-    ? Math.round(t.price * amount)
-    : Math.round(t.price * amount * (1 - sellFee));
+    ? buyCost(t.price, amount)
+    : sellRevenue(t.price, amount);
 
   totalEl.textContent = `${fmt(total)} DROSS`;
   btn.disabled = false;
