@@ -233,6 +233,37 @@ async def cmd_reportclose(message: Message) -> None:
     await message.answer("Жалоба закрыта, валюта скрыта. Вернуть: /unhide MEME_ID")
 
 
+@dp.message(Command("withdrawals"))
+async def cmd_withdrawals(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT w.id, w.stars, w.dross, w.fee, u.username, u.first_name"
+            " FROM withdrawals w JOIN users u ON u.id=w.user_id"
+            " WHERE w.status='pending' ORDER BY w.id DESC LIMIT 10"
+        )
+    if not rows:
+        await message.answer("Заявок на вывод нет.")
+        return
+    lines = []
+    buttons = []
+    for r in rows:
+        who = r["first_name"] or "Игрок"
+        username = f" (@{r['username']})" if r["username"] else ""
+        lines.append(f"#{r['id']} · {r['stars']} ⭐ · {r['dross']} DROSS · {who}{username}")
+        buttons.append([
+            InlineKeyboardButton(text=f"#{r['id']} ✅", callback_data=f"wd:paid:{r['id']}"),
+            InlineKeyboardButton(text="❌", callback_data=f"wd:reject:{r['id']}"),
+        ])
+    await message.answer(
+        "💸 <b>Заявки на вывод</b>\n" + "\n".join(lines),
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
+
 @dp.message(Command("hide"))
 async def cmd_hide(message: Message) -> None:
     if not owner_only(message):

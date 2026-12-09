@@ -27,6 +27,7 @@ netfix.install()
 from app.api import app
 from app.bot import start_bot
 from app.db import init_db
+from app.notifier import notify_loop
 from app.pricing import price_loop
 
 
@@ -38,6 +39,7 @@ async def main() -> None:
     asyncio.create_task(price_loop())
     if config.BOT_TOKEN:
         asyncio.create_task(start_bot())
+        asyncio.create_task(notify_loop())
         logger.info("bot polling enabled")
     else:
         logger.warning("BOT_TOKEN пустой — бот не запущен, только веб")

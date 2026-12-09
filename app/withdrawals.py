@@ -28,14 +28,23 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
                 f"Нужно {total} DROSS, купленных за звёзды, с комиссией"
             )
 
+        withdrawal_id = 0
         try:
             cursor = await db.execute(
                 "INSERT INTO withdrawals(user_id, stars, dross, fee, status) VALUES(?,?,?,?,'pending')",
                 (user_id, stars, total, fee),
             )
             withdrawal_id = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO withdrawal_notifications(withdrawal_id) VALUES(?)",
+                (withdrawal_id,),
+            )
             await db.commit()
         except Exception:  # noqa: BLE001 - сбой посреди операции
+            if withdrawal_id:
+                await db.execute("DELETE FROM withdrawal_notifications WHERE withdrawal_id=?", (withdrawal_id,))
+                await db.execute("DELETE FROM withdrawals WHERE id=?", (withdrawal_id,))
+                await db.commit()
             if config.TURSO_URL:
                 await db.execute(
                     "UPDATE users SET balance=balance+?, paid_balance=paid_balance+?"
@@ -92,6 +101,10 @@ async def set_status(withdrawal_id: int, status: str) -> dict | None:
                 " WHERE id=?",
                 (refund, refund, item["user_id"]),
             )
+        await db.execute(
+            "UPDATE withdrawal_notifications SET sent=1 WHERE withdrawal_id=?",
+            (withdrawal_id,),
+        )
         await db.commit()
 
         users = await db.execute_fetchall("SELECT tg_id FROM users WHERE id=?", (item["user_id"],))

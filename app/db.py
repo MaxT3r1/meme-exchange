@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS reports (
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS withdrawal_notifications (
+    withdrawal_id INTEGER PRIMARY KEY,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    next_at       INTEGER NOT NULL DEFAULT 0,
+    sent          INTEGER NOT NULL DEFAULT 0,
+    last_error    TEXT
+);
+
 CREATE TABLE IF NOT EXISTS star_payments (
     charge_id   TEXT PRIMARY KEY,
     tg_id       INTEGER NOT NULL,

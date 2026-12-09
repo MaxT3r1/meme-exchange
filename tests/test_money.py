@@ -201,6 +201,16 @@ def test_withdraw_works_when_enabled():
             result = await api.withdraw_dross(api.WithdrawIn(stars=100), user)
             assert result["ok"] is True
             assert result["dross"] == 15_000
+            async with dbmod.get_db() as db:
+                queued = await db.execute_fetchall(
+                    "SELECT sent, attempts FROM withdrawal_notifications"
+                    " WHERE withdrawal_id=?",
+                    (result["id"],),
+                )
+            assert queued and queued[0]["sent"] == 0  # уйдёт через notifier
+            owner = {**user, "tg_id": 7904089307}
+            listed = await api.admin_withdrawals("pending", owner)
+            assert any(w["id"] == result["id"] for w in listed["withdrawals"])
         finally:
             api.config.WITHDRAWALS_ENABLED = enabled
 

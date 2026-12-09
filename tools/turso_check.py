@@ -29,6 +29,7 @@ async def main() -> None:
             "star_payments",
             "reports",
             "deleted_users",
+            "withdrawal_notifications",
             "star_payment_dross",
             "migrate_micro_v1",
         }

@@ -1256,11 +1256,7 @@ async def withdraw_dross(data: WithdrawIn, user: dict = Depends(current_user)) -
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    try:
-        await payments.notify_withdrawal_owner(user, request)
-    except Exception:  # noqa: BLE001 - заявка уже создана, уведомление не критично
-        pass
-
+    # Уведомление владельцу отправит фоновый notifier с ретраями.
     return {"ok": True, **request}
 
 
@@ -1315,6 +1311,25 @@ async def admin_reports(user: dict = Depends(current_user)) -> dict:
             " ORDER BY r.id DESC LIMIT 50"
         )
     return {"reports": [dict(row) for row in rows]}
+
+
+@app.get("/api/admin/withdrawals")
+async def admin_withdrawals(
+    status: str = "pending", user: dict = Depends(current_user)
+) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT w.*, u.tg_id, u.username, u.first_name,"
+            " COALESCE(n.sent,0) AS notified, COALESCE(n.attempts,0) AS attempts,"
+            " n.last_error"
+            " FROM withdrawals w LEFT JOIN users u ON u.id=w.user_id"
+            " LEFT JOIN withdrawal_notifications n ON n.withdrawal_id=w.id"
+            " WHERE (?='all' OR w.status=?) ORDER BY w.id DESC LIMIT 100",
+            (status, status),
+        )
+    return {"withdrawals": [dict(row) for row in rows]}
 
 
 @app.post("/api/admin/reports/{report_id}/close")
