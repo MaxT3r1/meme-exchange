@@ -92,6 +92,31 @@ async def finalize_draft(draft_id: int) -> int | None:
 
 
 @money_operation
+async def ensure_user(tg_id: int, username: str | None = None, first_name: str | None = None) -> None:
+    """Создаёт пользователя, не затирая уже сохранённые имя и username."""
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT id FROM users WHERE tg_id=?", (tg_id,))
+        if rows:
+            await db.execute(
+                "UPDATE users SET username=COALESCE(?, username),"
+                " first_name=COALESCE(?, first_name) WHERE id=?",
+                (username, first_name, rows[0]["id"]),
+            )
+        else:
+            await db.execute(
+                "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
+                (tg_id, username, first_name or "Трейдер", to_micro(config.START_BALANCE)),
+            )
+        await db.commit()
+
+
+async def balance_dross(tg_id: int) -> float:
+    async with get_db() as db:
+        rows = await db.execute_fetchall("SELECT balance FROM users WHERE tg_id=?", (tg_id,))
+    return from_micro(rows[0]["balance"]) if rows else 0.0
+
+
+@money_operation
 async def credit_dross(tg_id: int, amount: int, username: str | None = None, first_name: str | None = None) -> float:
     """Зачисляет DROSS пользователю по его Telegram id (создаёт, если ещё нет)."""
     amount_micro = to_micro(amount)

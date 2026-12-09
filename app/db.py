@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS star_payments (
     tg_id       INTEGER NOT NULL,
     kind        TEXT NOT NULL,
     amount      INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'done',
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -268,6 +269,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE clickers ADD COLUMN earned_today REAL NOT NULL DEFAULT 0",
         "ALTER TABLE clickers ADD COLUMN clicks_today INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE clickers ADD COLUMN day TEXT",
+        "ALTER TABLE star_payments ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
     ):
         try:
             await db.execute(statement)
@@ -290,6 +292,15 @@ async def _prepare(db) -> None:
         await db.execute("INSERT INTO money_migrations(name) VALUES('micro_v1')")
     except Exception:  # noqa: BLE001 - миграция уже применена
         pass
+
+    # Зачисление DROSS за Stars одним INSERT: отметка платежа и баланс
+    # обновляются в одной транзакции, поэтому повторная доставка не удвоит сумму.
+    await db.execute(
+        "CREATE TRIGGER IF NOT EXISTS star_payment_dross AFTER INSERT ON star_payments"
+        " WHEN NEW.kind='dross' BEGIN"
+        " UPDATE users SET balance = balance + NEW.amount WHERE tg_id = NEW.tg_id;"
+        " END"
+    )
 
     if config.SEED_MEMES:
         for slug, title, emoji, theme, rarity, base in SEED_MEMES:

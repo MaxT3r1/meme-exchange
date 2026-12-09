@@ -32,11 +32,14 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
             )
             withdrawal_id = cursor.lastrowid
             await db.commit()
-        except Exception:  # noqa: BLE001 - возвращаем DROSS, если заявка не создалась
-            await db.execute(
-                "UPDATE users SET balance=balance+? WHERE id=?", (total_micro, user_id)
-            )
-            await db.commit()
+        except Exception:  # noqa: BLE001 - сбой посреди операции
+            if config.TURSO_URL:
+                await db.execute(
+                    "UPDATE users SET balance=balance+? WHERE id=?", (total_micro, user_id)
+                )
+                await db.commit()
+            else:
+                await db.rollback()
             raise
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
 

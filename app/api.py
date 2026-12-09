@@ -91,7 +91,10 @@ async def get_or_create_user(db: aiosqlite.Connection, tg_id: int, username: str
     rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
     if rows:
         user = dict(rows[0])
-        await db.execute("UPDATE users SET username=?, first_name=? WHERE id=?", (username, first_name, user["id"]))
+        await db.execute(
+            "UPDATE users SET username=COALESCE(?, username), first_name=COALESCE(?, first_name) WHERE id=?",
+            (username, first_name, user["id"]),
+        )
         await db.commit()
         user["username"] = username
         user["first_name"] = first_name
@@ -194,6 +197,7 @@ def parse_draft(data: DraftIn) -> tuple[str, str, str, str]:
 # ---------- API ----------
 
 @app.get("/api/me")
+@money_operation
 async def me(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         clicker_row = await clicker.ensure(db, user["id"])
@@ -365,6 +369,7 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
 
 
 @app.get("/api/clicker")
+@money_operation
 async def clicker_state(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         row = await clicker.ensure(db, user["id"])
@@ -561,13 +566,16 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
                 (u["id"], meme["id"], "buy", data.amount, fill),
             )
             await db.commit()
-        except Exception:  # noqa: BLE001 - компенсация при сбое посреди операции
-            if not unlimited:
-                await db.execute(
-                    "UPDATE users SET balance=balance+?, xp=MAX(0, xp-?) WHERE id=?",
-                    (cost_micro, data.amount * 10, u["id"]),
-                )
-                await db.commit()
+        except Exception:  # noqa: BLE001 - сбой посреди операции
+            if config.TURSO_URL:
+                if not unlimited:
+                    await db.execute(
+                        "UPDATE users SET balance=balance+?, xp=MAX(0, xp-?) WHERE id=?",
+                        (cost_micro, data.amount * 10, u["id"]),
+                    )
+                    await db.commit()
+            else:
+                await db.rollback()
             raise
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (u["id"],))
 
@@ -651,14 +659,17 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             )
             paid = True
             await db.commit()
-        except Exception:  # noqa: BLE001 - возвращаем монеты, если доход не начислен
-            if not paid:
-                await db.execute(
-                    "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
-                    "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
-                    (user["id"], meme["id"], data.amount, holding["avg_price"]),
-                )
-                await db.commit()
+        except Exception:  # noqa: BLE001 - сбой посреди операции
+            if config.TURSO_URL:
+                if not paid:
+                    await db.execute(
+                        "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+                        "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
+                        (user["id"], meme["id"], data.amount, holding["avg_price"]),
+                    )
+                    await db.commit()
+            else:
+                await db.rollback()
             raise
 
     _invalidate_candles(meme["id"])
@@ -700,13 +711,16 @@ async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
         try:
             await db.execute("UPDATE memes SET hype=hype+? WHERE id=?", (data.amount, meme["id"]))
             await db.commit()
-        except Exception:  # noqa: BLE001 - возвращаем DROSS, если хайп не начислился
-            if not unlimited:
-                await db.execute(
-                    "UPDATE users SET balance=balance+?, xp=MAX(0, xp-?) WHERE id=?",
-                    (cost_micro, data.amount * 5, u["id"]),
-                )
-                await db.commit()
+        except Exception:  # noqa: BLE001 - сбой посреди операции
+            if config.TURSO_URL:
+                if not unlimited:
+                    await db.execute(
+                        "UPDATE users SET balance=balance+?, xp=MAX(0, xp-?) WHERE id=?",
+                        (cost_micro, data.amount * 5, u["id"]),
+                    )
+                    await db.commit()
+            else:
+                await db.rollback()
             raise
 
     return {
@@ -834,12 +848,15 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
                 (user["id"], recipient["id"], "dross", amount),
             )
             await db.commit()
-        except Exception:  # noqa: BLE001 - возвращаем DROSS отправителю
-            await db.execute(
-                "UPDATE users SET balance=balance+? WHERE id=?",
-                (amount_micro, user["id"]),
-            )
-            await db.commit()
+        except Exception:  # noqa: BLE001 - сбой посреди операции
+            if config.TURSO_URL:
+                await db.execute(
+                    "UPDATE users SET balance=balance+? WHERE id=?",
+                    (amount_micro, user["id"]),
+                )
+                await db.commit()
+            else:
+                await db.rollback()
             raise
         rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
 
@@ -895,13 +912,16 @@ async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(curren
                 (user["id"], recipient["id"], "coin", data.meme_id, data.amount),
             )
             await db.commit()
-        except Exception:  # noqa: BLE001 - возвращаем монеты отправителю
-            await db.execute(
-                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
-                "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
-                (user["id"], data.meme_id, data.amount, holdings[0]["avg_price"]),
-            )
-            await db.commit()
+        except Exception:  # noqa: BLE001 - сбой посреди операции
+            if config.TURSO_URL:
+                await db.execute(
+                    "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+                    "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
+                    (user["id"], data.meme_id, data.amount, holdings[0]["avg_price"]),
+                )
+                await db.commit()
+            else:
+                await db.rollback()
             raise
 
     return {"ok": True, "to": recipient.get("username") or recipient.get("first_name")}

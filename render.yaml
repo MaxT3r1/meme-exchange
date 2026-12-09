@@ -12,5 +12,13 @@ services:
         sync: false
       - key: DEV_MODE
         value: "0"
+      - key: OWNER_TG_ID
+        sync: false
+      - key: SEED_MEMES
+        value: "0"
+      - key: TURSO_URL
+        sync: false
+      - key: TURSO_TOKEN
+        sync: false
       - key: PYTHON_VERSION
         value: "3.12.6"
