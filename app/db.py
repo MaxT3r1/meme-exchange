@@ -188,21 +188,10 @@ CREATE TABLE IF NOT EXISTS clickers (
 
 # slug, title, emoji, theme, rarity, base_price
 SEED_MEMES = [
-    ("deadline",     "Дедлайн",           "💀", "tech",  "common",   120),
-    ("prod-friday",  "Прод в пятницу",    "🔥", "tech",  "rare",     420),
-    ("teamlead",     "Тимлид из 2010",    "🧔", "tech",  "uncommon", 260),
-    ("anime-op",     "Аниме-опенинг",     "🌸", "anime", "common",   150),
-    ("gacha-roll",   "Ролл за 10",        "🎲", "anime", "rare",     500),
-    ("senpai",       "Сенпай",            "✨", "anime", "uncommon", 240),
-    ("cat-bread",    "Кот с батоном",     "🐱", "memes", "common",    90),
-    ("skeleton",     "Смеющийся скелет",  "☠️", "memes", "rare",     480),
-    ("doge",         "Доги",              "🐕", "memes", "common",   110),
-    ("crypto-hamster","Крипто-хомяк",     "🐹", "money", "rare",     450),
-    ("sheikh",       "Шейх",              "🧕", "money", "uncommon", 300),
-    ("red-candle",   "Свеча вниз",        "📉", "money", "common",   130),
-    ("ranked-mate",  "Ранкед-тиммейт",    "🎮", "games", "common",   140),
-    ("smurf",        "Смурф",             "🧙", "games", "uncommon", 280),
-    ("nerf",         "Нерф",              "🔫", "games", "rare",     380),
+    ("meme-magnate", "Мем-Магнат",     "🤑", "money", "rare",     100),
+    ("sigma-grind",  "Сигма-Гринд",    "🗿", "memes", "uncommon",  50),
+    ("seal-trader",  "Тюлень-Трейдер", "🦭", "money", "common",    25),
+    ("pelmen-pump",  "Пельмень-Памп",  "🥟", "memes", "common",    10),
 ]
 
 SEED_COSMETICS = [
@@ -382,12 +371,15 @@ async def _prepare(db) -> None:
     )
 
     if config.SEED_MEMES:
-        for slug, title, emoji, theme, rarity, base in SEED_MEMES:
-            await db.execute(
-                "INSERT OR IGNORE INTO memes(slug, title, emoji, theme, rarity, base_price, price, prev_price)"
-                " VALUES(?,?,?,?,?,?,?,?)",
-                (slug, title, emoji, theme, rarity, base, base, base),
-            )
+        existing = await db.execute_fetchall("SELECT COUNT(*) AS n FROM memes")
+        if existing[0]["n"] == 0:
+            for slug, title, emoji, theme, rarity, base in SEED_MEMES:
+                await db.execute(
+                    "INSERT OR IGNORE INTO memes("
+                    "slug, title, emoji, theme, rarity, base_price, price, prev_price"
+                    ") VALUES(?,?,?,?,?,?,?,?)",
+                    (slug, title, emoji, theme, rarity, base, base, base),
+                )
 
     for code, title, desc, stars, dross in SEED_COSMETICS:
         await db.execute(
@@ -474,6 +466,7 @@ async def init_db() -> None:
 
     Path(config.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
         await db.executescript(SCHEMA)
         await _prepare(db)
         await db.commit()

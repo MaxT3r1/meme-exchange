@@ -15,7 +15,7 @@ services:
       - key: OWNER_TG_ID
         sync: false
       - key: SEED_MEMES
-        value: "0"
+        value: "1"
       - key: TURSO_URL
         sync: false
       - key: SENTRY_DSN
