@@ -920,8 +920,22 @@ function buyCost(price, amount) {
   return tradeFill(price, amount, 'buy') * amount;
 }
 
+function sellGross(price, amount) {
+  return tradeFill(price, amount, 'sell') * amount;
+}
+
 function sellRevenue(price, amount) {
-  return tradeFill(price, amount, 'sell') * amount * (1 - sellFee);
+  return sellGross(price, amount) * (1 - sellFee);
+}
+
+function maxSellAmount(price, owned, liquidity) {
+  let lo = 0;
+  let hi = Math.max(0, Math.min(1000000000, owned));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (sellGross(price, mid) <= liquidity) lo = mid; else hi = mid - 1;
+  }
+  return lo;
 }
 
 function maxBuyAmount(price, remaining) {
@@ -940,7 +954,7 @@ async function openTrade(id, side) {
     const d = await api(`/meme/${id}?period=1h`);
     const max = side === 'buy'
       ? maxBuyAmount(d.price, 1000000000)
-      : Math.min(1000000000, d.owned);
+      : maxSellAmount(d.price, d.owned, d.liquidity || 0);
 
     trade = {
       id,
@@ -951,6 +965,7 @@ async function openTrade(id, side) {
       title: d.title,
       amount: max > 0 ? 1 : 0,
       max,
+      liquidity: d.liquidity || 0,
     };
     renderTrade();
   } catch (e) { toast(e.message, true); }
@@ -1018,11 +1033,16 @@ function updateTrade() {
     input.value = 0;
     input.disabled = true;
     totalEl.textContent = '0 DROSS';
-    btn.textContent = t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты';
+    const noLiquidity = t.side === 'sell' && (t.liquidity || 0) <= 0;
+    btn.textContent = noLiquidity
+      ? 'Нет ликвидности'
+      : (t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты');
     btn.disabled = true;
-    hint.textContent = t.side === 'buy'
-      ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
-      : 'Купи немного, чтобы продавать';
+    hint.textContent = noLiquidity
+      ? 'Резерв пуст — сначала кто-то должен купить эту валюту'
+      : (t.side === 'buy'
+        ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
+        : 'Купи немного, чтобы продавать');
     return;
   }
 

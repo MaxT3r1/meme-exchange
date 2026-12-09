@@ -704,7 +704,7 @@ def test_purge_old_user_memes_migration():
     run(scenario())
 
 
-def test_sell_allowed_without_liquidity_reserve():
+def test_sell_rejected_when_liquidity_exhausted():
     async def scenario():
         user = await make_user(balance_dross=0)
         async with dbmod.get_db() as db:
@@ -720,14 +720,37 @@ def test_sell_allowed_without_liquidity_reserve():
             )
             await db.commit()
 
-        result = await api.sell(api.TradeIn(meme_id=meme_id, amount=6_000_000), user)
-        assert result["ok"] is True
+        with pytest.raises(HTTPException) as exc:
+            await api.sell(api.TradeIn(meme_id=meme_id, amount=6_000_000), user)
+        assert exc.value.status_code == 400
         async with dbmod.get_db() as db:
             rows = await db.execute_fetchall(
                 "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
                 (user["id"], meme_id),
             )
-        assert not rows or rows[0]["amount"] == 0
+        assert rows[0]["amount"] == 6_000_000
+
+    run(scenario())
+
+
+def test_sell_works_when_liquidity_covers_trade():
+    async def scenario():
+        user = await make_user(balance_dross=0)
+        async with dbmod.get_db() as db:
+            cursor = await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
+                " price, prev_price, supply, circulating, liquidity)"
+                " VALUES('cap','Cap','X','memes','common',0.001,0.001,0.001,10000000,6000000,20000)"
+            )
+            meme_id = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?)",
+                (user["id"], meme_id, 1_000_000, 0.001),
+            )
+            await db.commit()
+
+        result = await api.sell(api.TradeIn(meme_id=meme_id, amount=1_000_000), user)
+        assert result["ok"] is True
 
     run(scenario())
 

@@ -423,6 +423,7 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "price": round(meme["price"], 6),
         "change": round(change, 2),
         "hidden": bool(meme.get("hidden")),
+        "liquidity": round(float(meme.get("liquidity") or 0), 6),
         "locked": max(
             0,
             (locked_rows[0]["total"] - locked_rows[0]["released"]) if locked_rows else 0,
@@ -703,6 +704,13 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         revenue = round(gross - fee, 6)
         fee_micro = to_micro(fee)
         revenue_micro = to_micro(revenue)
+
+        available = float(meme.get("liquidity") or 0)
+        if gross > available + 1e-9:
+            raise HTTPException(
+                status_code=400,
+                detail="Недостаточно ликвидности для такого объёма — продай меньше",
+            )
 
         left = holding["amount"] - data.amount
 
