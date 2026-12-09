@@ -6,12 +6,14 @@ import time
 
 from . import config
 from .db import get_db
+from .money import money_operation
 
 
 def clamp(price: float, base_price: int) -> float:
     return max(config.MIN_PRICE, min(base_price * config.MAX_PRICE_MULT, price))
 
 
+@money_operation
 async def price_tick() -> None:
     """Цена двигается сделками и слабым случайным шумом. К базовой не возвращается."""
     async with get_db() as db:
@@ -20,7 +22,8 @@ async def price_tick() -> None:
             " (SELECT MAX(ts) FROM price_history h WHERE h.meme_id = m.id) AS last_ts"
             " FROM memes m"
         )
-        now = int(time.time())
+    now = int(time.time())
+    async with get_db() as db:
         for row in rows:
             drift = random.uniform(-config.PRICE_NOISE, config.PRICE_NOISE)
             price = clamp(row["price"] * (1.0 + drift), row["base_price"])

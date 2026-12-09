@@ -326,6 +326,7 @@ async def market(user: dict = Depends(current_user)) -> dict:
 
 
 @app.get("/api/meme/{meme_id}")
+@money_operation
 async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(current_user)) -> dict:
     spans = {"1m": 60, "1h": 3600, "1d": 86400, "1w": 7 * 86400, "1M": 30 * 86400}
     seconds = spans.get(period, 86400)
@@ -838,6 +839,7 @@ async def find_recipient(db, raw: str, sender_id: int) -> dict:
 
 
 @app.get("/api/portfolio")
+@money_operation
 async def portfolio(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         await currency.release_locked(db, user["id"])
@@ -1011,6 +1013,7 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
 async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         recipient = await find_recipient(db, data.to, user["id"])
+        await currency.release_locked(db, user["id"], data.meme_id)
 
         rows = await db.execute_fetchall("SELECT * FROM memes WHERE id=?", (data.meme_id,))
         if not rows:

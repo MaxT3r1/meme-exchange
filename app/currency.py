@@ -135,10 +135,15 @@ async def release_locked(db, user_id: int, meme_id: int | None = None) -> None:
         unlock = target - released
         if unlock <= 0:
             continue
-        await db.execute(
-            "UPDATE locked_holdings SET released=released+? WHERE user_id=? AND meme_id=?",
-            (unlock, user_id, row["meme_id"]),
+        # Атомарно забираем ровно этот шаг разблокировки.
+        cursor = await db.execute(
+            "UPDATE locked_holdings SET released=released+?"
+            " WHERE user_id=? AND meme_id=? AND released=?",
+            (unlock, user_id, row["meme_id"], released),
         )
+        if cursor.rowcount != 1:
+            # Другой запрос уже разблокировал этот шаг.
+            continue
         await db.execute(
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
             "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",

@@ -483,3 +483,48 @@ def test_report_close_hides_meme():
         assert rows[0]["hidden"] == 1 and rep[0]["status"] == "closed"
 
     run(scenario())
+
+
+def test_concurrent_vesting_release_does_not_double():
+    async def scenario():
+        user = await make_user()
+        now = int(time.time())
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price)"
+                " VALUES(?,?,?,?)",
+                (user["id"], 1, 2_000_000, 0.002),
+            )
+            await db.execute(
+                "INSERT INTO locked_holdings(user_id, meme_id, total, released, start_ts, end_ts)"
+                " VALUES(?,?,?,?,?,?)",
+                (user["id"], 1, 8_000_000, 0, now - 15 * 86400, now + 15 * 86400),
+            )
+            await db.execute(
+                "UPDATE memes SET circulating=2000000, price=0.002 WHERE id=1"
+            )
+            await db.commit()
+
+        async def run_release():
+            async with dbmod.get_db() as db:
+                await currency.release_locked(db, user["id"], 1)
+
+        await asyncio.gather(run_release(), run_release())
+
+        async with dbmod.get_db() as db:
+            locked = await db.execute_fetchall(
+                "SELECT released FROM locked_holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], 1),
+            )
+            holding = await db.execute_fetchall(
+                "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], 1),
+            )
+            meme = await db.execute_fetchall(
+                "SELECT circulating FROM memes WHERE id=1"
+            )
+        assert abs(locked[0]["released"] - 4_000_000) <= 10
+        assert abs(holding[0]["amount"] - 6_000_000) <= 10
+        assert abs(meme[0]["circulating"] - 6_000_000) <= 10
+
+    run(scenario())
