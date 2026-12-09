@@ -279,7 +279,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "withdraw_min_stars": config.WITHDRAW_MIN_STARS,
         "withdraw_fee": config.WITHDRAW_FEE,
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
-        "unlimited": user["tg_id"] == config.OWNER_TG_ID,
+        "unlimited": False,
         "click_reward": config.CLICK_REWARD,
     }
 
@@ -598,7 +598,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
 
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
         u = dict(rows[0])
-        unlimited = user["tg_id"] == config.OWNER_TG_ID
+        unlimited = False
 
         if meme["circulating"] + data.amount > meme["supply"]:
             raise HTTPException(status_code=400, detail="Тираж закончился")
@@ -790,7 +790,7 @@ async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
 
         rows = await db.execute_fetchall("SELECT * FROM users WHERE id=?", (user["id"],))
         u = dict(rows[0])
-        unlimited = user["tg_id"] == config.OWNER_TG_ID
+        unlimited = False
 
         cost = config.HYPE_COST * data.amount
         cost_micro = to_micro(cost)
