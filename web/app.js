@@ -938,9 +938,8 @@ function maxBuyAmount(price, remaining) {
 async function openTrade(id, side) {
   try {
     const d = await api(`/meme/${id}?period=1h`);
-    const remaining = Math.max(0, (d.supply || 0) - (d.circulating || 0));
     const max = side === 'buy'
-      ? maxBuyAmount(d.price, remaining)
+      ? maxBuyAmount(d.price, 1000000000)
       : Math.min(1000000000, d.owned);
 
     trade = {
@@ -952,7 +951,6 @@ async function openTrade(id, side) {
       title: d.title,
       amount: max > 0 ? 1 : 0,
       max,
-      remaining,
     };
     renderTrade();
   } catch (e) { toast(e.message, true); }
@@ -1020,14 +1018,11 @@ function updateTrade() {
     input.value = 0;
     input.disabled = true;
     totalEl.textContent = '0 DROSS';
-    const noSupply = t.side === 'buy' && t.remaining <= 0;
-    btn.textContent = noSupply
-      ? 'Тираж закончился'
-      : (t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты');
+    btn.textContent = t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты';
     btn.disabled = true;
-    hint.textContent = noSupply
-      ? 'Все монеты уже в обороте — купить можно только у других игроков после продажи'
-      : (t.side === 'buy' ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS` : 'Купи немного, чтобы продавать');
+    hint.textContent = t.side === 'buy'
+      ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
+      : 'Купи немного, чтобы продавать';
     return;
   }
 

@@ -762,3 +762,17 @@ def test_buy_adds_liquidity_for_sells():
         assert rows[0]["liquidity"] < first
 
     run(scenario())
+
+
+def test_buy_not_blocked_by_initial_supply():
+    async def scenario():
+        user = await make_user(balance_dross=100_000)
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "UPDATE memes SET supply=1000, circulating=1000 WHERE id=1"
+            )
+            await db.commit()
+        result = await api.buy(api.TradeIn(meme_id=1, amount=10), user)
+        assert result["ok"] is True
+
+    run(scenario())

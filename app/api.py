@@ -603,18 +603,6 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         u = dict(rows[0])
         unlimited = False
 
-        remaining = max(0, int(meme["supply"]) - int(meme["circulating"]))
-        if remaining <= 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Тираж закончился: все монеты уже в обороте",
-            )
-        if data.amount > remaining:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Тираж закончился: можно купить не больше {remaining}",
-            )
-
         old_price = meme["price"]
         impact = min(
             data.amount / (data.amount + config.TRADE_DEPTH),
