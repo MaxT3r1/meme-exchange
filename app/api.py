@@ -1270,6 +1270,32 @@ async def status(user: dict = Depends(current_user)) -> dict:
     }
 
 
+@app.get("/api/metrics")
+async def metrics(user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    async with get_db() as db:
+        users = await db.execute_fetchall("SELECT COUNT(*) AS n FROM users")
+        memes = await db.execute_fetchall("SELECT COUNT(*) AS n FROM memes")
+        trades = await db.execute_fetchall("SELECT COUNT(*) AS n, COALESCE(SUM(amount*price),0) AS v FROM trades")
+        payments = await db.execute_fetchall("SELECT COUNT(*) AS n FROM star_payments")
+        open_reports = await db.execute_fetchall(
+            "SELECT COUNT(*) AS n FROM reports WHERE status='open'"
+        )
+        pending_wd = await db.execute_fetchall(
+            "SELECT COUNT(*) AS n FROM withdrawals WHERE status='pending'"
+        )
+    return {
+        "users": users[0]["n"],
+        "memes": memes[0]["n"],
+        "trades": trades[0]["n"],
+        "trade_volume": round(trades[0]["v"] or 0, 2),
+        "star_payments": payments[0]["n"],
+        "open_reports": open_reports[0]["n"],
+        "pending_withdrawals": pending_wd[0]["n"],
+    }
+
+
 @app.get("/api/db")
 async def db_info(user: dict = Depends(current_user)) -> dict:
     if user["tg_id"] != config.OWNER_TG_ID:
