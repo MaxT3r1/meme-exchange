@@ -48,21 +48,35 @@ async def finalize_draft(draft_id: int) -> int | None:
             deposit = config.CREATE_STARS_CAP
 
         supply = config.CREATE_SUPPLY
-        price = max(deposit / supply, config.MIN_PRICE)
-        coins = min(supply, int(deposit / price))
-        unlocked = max(1, int(coins * config.CREATOR_UNLOCKED_SHARE))
-        locked = max(0, coins - unlocked)
-        now = int(time.time())
-
+        creator_coins = max(1, int(supply * config.CREATOR_UNLOCKED_SHARE))
+        reserve_coins = supply - creator_coins
+        liquidity = max(float(deposit), 1.0)
+        price = max(liquidity / reserve_coins, config.MIN_PRICE)
         base_price = max(price, config.MIN_PRICE)
         slug = f"user-{draft_id}"
         emoji = draft["emoji"] or "🪙"
 
         await db.execute(
             "INSERT OR IGNORE INTO memes("
-            "slug, title, emoji, theme, rarity, base_price, price, prev_price, supply, circulating, hype, creator_id, liquidity"
-            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (slug, draft["title"], emoji, "user", "custom", base_price, price, price, supply, coins, 0, draft["user_id"], deposit),
+            "slug, title, emoji, theme, rarity, base_price, price, prev_price,"
+            " supply, circulating, hype, creator_id, liquidity, reserve_coins"
+            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                slug,
+                draft["title"],
+                emoji,
+                "user",
+                "custom",
+                base_price,
+                price,
+                price,
+                supply,
+                supply,
+                0,
+                draft["user_id"],
+                liquidity,
+                reserve_coins,
+            ),
         )
 
         rows = await db.execute_fetchall("SELECT id FROM memes WHERE slug=?", (slug,))
@@ -75,25 +89,11 @@ async def finalize_draft(draft_id: int) -> int | None:
                 (meme_id, "image/webp", icon_data),
             )
 
-        if unlocked > 0:
-            await db.execute(
-                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
-                "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
-                (draft["user_id"], meme_id, unlocked, price),
-            )
-        if locked > 0:
-            await db.execute(
-                "INSERT OR REPLACE INTO locked_holdings("
-                " user_id, meme_id, total, released, start_ts, end_ts"
-                ") VALUES(?,?,?,0,?,?)",
-                (
-                    draft["user_id"],
-                    meme_id,
-                    locked,
-                    now,
-                    now + max(1, config.VESTING_DAYS) * 86400,
-                ),
-            )
+        await db.execute(
+            "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
+            (draft["user_id"], meme_id, creator_coins, price),
+        )
 
         await db.execute(
             "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",

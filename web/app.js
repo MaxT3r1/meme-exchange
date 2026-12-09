@@ -761,8 +761,8 @@ function createHTML() {
     ? '<button class="claim" id="create-free-btn" onclick="submitFreeCurrency()">Создать бесплатно (владелец)</button>'
     : `<button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>`;
   const note = ownerFree
-    ? `Ты владелец — создание бесплатное. ${Math.round(createUnlocked * 100)}% тиража сразу, остальное — за ${vestingDays} дней. Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.`
-    : `Создание стоит ${currencyStars} ⭐. ${Math.round(createUnlocked * 100)}% тиража сразу, остальное — за ${vestingDays} дней. Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.`;
+    ? `Ты владелец — создание бесплатное. ${Math.round(createUnlocked * 100)}% тиража автору, ${Math.round((1 - createUnlocked) * 100)}% в пул. Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.`
+    : `Создание стоит ${currencyStars} ⭐. ${Math.round(createUnlocked * 100)}% тиража автору, ${Math.round((1 - createUnlocked) * 100)}% в пул. Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.`;
 
   return `<div class="section-title">Своя валюта <span>${ownerFree ? 'бесплатно' : `${currencyStars} ⭐`}</span></div>
     <div class="form">
@@ -779,8 +779,8 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <div class="trade-total"><span>Оценка при создании</span><b>${fmt(createCap)} DROSS</b></div>
-      <div class="sub">Цена ${fmt(price)} DROSS · сразу ${Math.round(createUnlocked * 100)}% монет · остальное разблокируется за ${vestingDays} дней</div>
+      <div class="trade-total"><span>Ликвидность пула</span><b>${fmt(createCap)} DROSS</b></div>
+      <div class="sub">Цена ${fmt(price)} DROSS · ${Math.round(createUnlocked * 100)}% автору · ${Math.round((1 - createUnlocked) * 100)}% в пул ликвидности</div>
       <label class="check"><input id="f-terms" type="checkbox">
         Мне 18+ (или есть согласие родителей). Я принимаю <a href="/terms" target="_blank">условия</a>: мем-коины не имеют денежной стоимости</label>
       ${action}
@@ -908,53 +908,36 @@ async function render() {
 
 /* ---------- trade modal ---------- */
 
-function tradeFill(price, amount, side) {
-  const impact = Math.min(amount / (amount + tradeDepth), maxTradeImpact);
-  const next = side === 'buy'
-    ? price * (1 + impact)
-    : Math.max(price * (1 - impact), minPrice);
-  return (price + next) / 2;
+function buyCost(liquidity, reserve, amount) {
+  if (reserve <= 0 || amount >= reserve) return Infinity;
+  return liquidity * amount / (reserve - amount);
 }
 
-function buyCost(price, amount) {
-  return tradeFill(price, amount, 'buy') * amount;
+function sellGross(liquidity, reserve, amount) {
+  return liquidity * amount / (reserve + amount);
 }
 
-function sellGross(price, amount) {
-  return tradeFill(price, amount, 'sell') * amount;
+function sellRevenue(liquidity, reserve, amount) {
+  return sellGross(liquidity, reserve, amount) * (1 - sellFee);
 }
 
-function sellRevenue(price, amount) {
-  return sellGross(price, amount) * (1 - sellFee);
-}
-
-function maxSellAmount(price, owned, liquidity) {
-  let lo = 0;
-  let hi = Math.max(0, Math.min(1000000000, owned));
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (sellGross(price, mid) <= liquidity) lo = mid; else hi = mid - 1;
-  }
-  return lo;
-}
-
-function maxBuyAmount(price, remaining) {
+function maxBuyAmount(liquidity, reserve) {
   const balance = (me ? me.balance : 0) * 0.995;
-  let lo = 0;
-  let hi = Math.max(0, Math.min(1000000000, remaining));
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (buyCost(price, mid) <= balance) lo = mid; else hi = mid - 1;
-  }
-  return lo;
+  if (reserve <= 0 || balance <= 0) return 0;
+  let max = Math.floor(reserve * balance / (liquidity + balance));
+  max = Math.min(max, Math.max(0, Math.floor(reserve) - 1));
+  while (max > 0 && buyCost(liquidity, reserve, max) > balance) max -= 1;
+  return max;
 }
 
 async function openTrade(id, side) {
   try {
     const d = await api(`/meme/${id}?period=1h`);
+    const liquidity = Math.max(0, d.liquidity || 0);
+    const reserve = Math.max(0, d.reserve || 0);
     const max = side === 'buy'
-      ? maxBuyAmount(d.price, 1000000000)
-      : maxSellAmount(d.price, d.owned, d.liquidity || 0);
+      ? maxBuyAmount(liquidity, reserve)
+      : (liquidity > 0 ? Math.min(1000000000, d.owned) : 0);
 
     trade = {
       id,
@@ -965,7 +948,8 @@ async function openTrade(id, side) {
       title: d.title,
       amount: max > 0 ? 1 : 0,
       max,
-      liquidity: d.liquidity || 0,
+      liquidity,
+      reserve,
     };
     renderTrade();
   } catch (e) { toast(e.message, true); }
@@ -1054,8 +1038,8 @@ function updateTrade() {
   input.value = amount;
 
   const total = t.side === 'buy'
-    ? buyCost(t.price, amount)
-    : sellRevenue(t.price, amount);
+    ? buyCost(t.liquidity, t.reserve, amount)
+    : sellRevenue(t.liquidity, t.reserve, amount);
 
   totalEl.textContent = `${fmt(total)} DROSS`;
   btn.disabled = false;

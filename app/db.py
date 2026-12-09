@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS memes (
     circulating INTEGER NOT NULL DEFAULT 0,
     hype        INTEGER NOT NULL DEFAULT 0,
     creator_id  INTEGER,
-    liquidity   REAL NOT NULL DEFAULT 0
+    liquidity   REAL NOT NULL DEFAULT 0,
+    reserve_coins REAL NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS holdings (
@@ -347,6 +348,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE cosmetics ADD COLUMN price_dross INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE memes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE memes ADD COLUMN liquidity REAL NOT NULL DEFAULT 0",
+        "ALTER TABLE memes ADD COLUMN reserve_coins REAL NOT NULL DEFAULT 0",
     ):
         try:
             await db.execute(statement)
@@ -443,6 +445,47 @@ async def _prepare(db) -> None:
             "INSERT INTO app_migrations(name) VALUES('init_liquidity_v1')"
         )
 
+    # AMM: фиксированный тираж, цена = DROSS-резерв / резерв монет.
+    applied = await db.execute_fetchall(
+        "SELECT 1 FROM app_migrations WHERE name='amm_v1'"
+    )
+    if not applied:
+        rows = await db.execute_fetchall(
+            "SELECT m.id, m.supply, m.liquidity, m.base_price, m.creator_id,"
+            " COALESCE((SELECT SUM(amount) FROM holdings h WHERE h.meme_id=m.id),0) AS held,"
+            " COALESCE((SELECT SUM(total-released) FROM locked_holdings l"
+            "   WHERE l.meme_id=m.id),0) AS locked,"
+            " COALESCE((SELECT amount FROM holdings h WHERE h.meme_id=m.id"
+            "   AND h.user_id=m.creator_id),0) AS creator_held"
+            " FROM memes m"
+        )
+        for row in rows:
+            supply = float(row["supply"] or 0)
+            held = float(row["held"] or 0)
+            locked = float(row["locked"] or 0)
+            reserve = max(0.0, supply - held - locked)
+            creator_held = float(row["creator_held"] or 0)
+            if reserve <= 0 and creator_held > 0:
+                move = int(creator_held * 0.8)
+                if move > 0:
+                    await db.execute(
+                        "UPDATE holdings SET amount=amount-? WHERE user_id=? AND meme_id=?",
+                        (move, row["creator_id"], row["id"]),
+                    )
+                    reserve += move
+            if reserve <= 0:
+                reserve = max(1.0, round(supply * 0.8))
+            liquidity = float(row["liquidity"] or 0)
+            if liquidity <= 0:
+                liquidity = max(1000.0, float(row["base_price"] or 0) * supply)
+            price = liquidity / reserve
+            await db.execute(
+                "UPDATE memes SET reserve_coins=?, liquidity=?, circulating=?,"
+                " price=?, prev_price=? WHERE id=?",
+                (reserve, liquidity, supply, price, price, row["id"]),
+            )
+        await db.execute("INSERT INTO app_migrations(name) VALUES('amm_v1')")
+
     # v1: старые валюты без вестинга.
     applied = await db.execute_fetchall(
         "SELECT 1 FROM app_migrations WHERE name='purge_old_user_memes_v1'"
@@ -498,6 +541,7 @@ async def init_db() -> None:
 
     Path(config.DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(config.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
         await db.executescript(SCHEMA)
         await _prepare(db)
         await db.commit()

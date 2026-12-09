@@ -50,8 +50,9 @@ async def make_user(
         )
         await db.execute(
             "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price, price,"
-            " prev_price, supply, circulating, liquidity) VALUES('test','Test','🪙','memes',"
-            "'common',100,100,100,1000000,0,1000000000000)"
+            " prev_price, supply, circulating, liquidity, reserve_coins)"
+            " VALUES('test','Test','🪙','memes','common',100,100,100,1000000,1000000,"
+            "100000000,1000000)"
         )
         await db.commit()
         rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
@@ -131,8 +132,9 @@ def test_pump_and_dump_exploit_is_closed():
         async with dbmod.get_db() as db:
             await db.execute(
                 "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price, price,"
-                " prev_price, supply, circulating, liquidity) VALUES('pump','Pump','🪙','memes',"
-                "'common',0.001,0.001,0.001,10000000,10000000,1000000000000)"
+                " prev_price, supply, circulating, liquidity, reserve_coins)"
+                " VALUES('pump','Pump','🪙','memes','common',0.001,0.001,0.001,"
+                "10000000,10000000,10000,10000000)"
             )
             await db.execute(
                 "INSERT INTO holdings(user_id, meme_id, amount, avg_price)"
@@ -280,24 +282,22 @@ def test_creation_price_matches_cap():
         assert meme_id
         async with dbmod.get_db() as db:
             rows = await db.execute_fetchall(
-                "SELECT price, supply, circulating FROM memes WHERE id=?", (meme_id,)
+                "SELECT price, supply, circulating, liquidity, reserve_coins"
+                " FROM memes WHERE id=?", (meme_id,)
             )
             holding = await db.execute_fetchall(
                 "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
                 (user["id"], meme_id),
             )
-        async with dbmod.get_db() as db:
-            locked = await db.execute_fetchall(
-                "SELECT total, released FROM locked_holdings WHERE user_id=? AND meme_id=?",
-                (user["id"], meme_id),
-            )
         row = rows[0]
         unlocked = int(api.config.CREATE_SUPPLY * api.config.CREATOR_UNLOCKED_SHARE)
-        assert abs(row["price"] - api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY) < 1e-9
+        reserve = api.config.CREATE_SUPPLY - unlocked
+        assert abs(row["price"] - api.config.CREATE_STARS_CAP / reserve) < 1e-9
         assert row["supply"] == api.config.CREATE_SUPPLY
         assert row["circulating"] == api.config.CREATE_SUPPLY
+        assert row["reserve_coins"] == reserve
+        assert row["liquidity"] == api.config.CREATE_STARS_CAP
         assert holding[0]["amount"] == unlocked
-        assert locked and locked[0]["total"] == api.config.CREATE_SUPPLY - unlocked
 
     run(scenario())
 
@@ -377,7 +377,7 @@ def test_banned_user_blocked():
     run(scenario())
 
 
-def test_creation_vesting_prevents_instant_payback():
+def test_creation_amm_limits_payback():
     async def scenario():
         user = await make_user(balance_dross=0)
         async with dbmod.get_db() as db:
@@ -390,43 +390,21 @@ def test_creation_vesting_prevents_instant_payback():
             await db.commit()
         meme_id = await currency.finalize_draft(draft_id)
         assert meme_id
-
         async with dbmod.get_db() as db:
             holding = await db.execute_fetchall(
                 "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
                 (user["id"], meme_id),
             )
-            locked = await db.execute_fetchall(
-                "SELECT total FROM locked_holdings WHERE user_id=? AND meme_id=?",
-                (user["id"], meme_id),
-            )
-            await db.commit()
-        assert locked and locked[0]["total"] > 0
 
         await api.sell(api.TradeIn(meme_id=meme_id, amount=holding[0]["amount"]), user)
-
-        # Эмулируем окончание вестинга.
-        async with dbmod.get_db() as db:
-            await db.execute(
-                "UPDATE locked_holdings SET start_ts=?, end_ts=? WHERE user_id=? AND meme_id=?",
-                (int(time.time()) - 100, int(time.time()) - 1, user["id"], meme_id),
-            )
-            await db.commit()
-            await currency.release_locked(db, user["id"], meme_id)
-            holding = await db.execute_fetchall(
-                "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
-                (user["id"], meme_id),
-            )
-        await api.sell(api.TradeIn(meme_id=meme_id, amount=holding[0]["amount"]), user)
-
         proceeds = await get_balance(user["id"])
         stars_value = api.config.CURRENCY_STARS * api.config.DROSS_PER_STAR
-        assert proceeds < stars_value  # вестинг не даёт мгновенную окупаемость
+        assert proceeds < stars_value  # пул не даёт мгновенную окупаемость
         async with dbmod.get_db() as db:
             rows = await db.execute_fetchall(
                 "SELECT paid_balance FROM users WHERE id=?", (user["id"],)
             )
-        assert rows[0]["paid_balance"] == 0  # earned DROSS, не для вывода
+        assert rows[0]["paid_balance"] == 0
 
     run(scenario())
 
@@ -573,7 +551,9 @@ def test_release_uses_creation_price():
                 "SELECT avg_price FROM holdings WHERE user_id=? AND meme_id=?",
                 (user["id"], meme_id),
             )
-        expected = api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY
+        expected = api.config.CREATE_STARS_CAP / (
+            api.config.CREATE_SUPPLY * (1 - api.config.CREATOR_UNLOCKED_SHARE)
+        )
         assert abs(row[0]["avg_price"] - expected) < 1e-9
 
     run(scenario())
@@ -739,8 +719,8 @@ def test_sell_works_when_liquidity_covers_trade():
         async with dbmod.get_db() as db:
             cursor = await db.execute(
                 "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
-                " price, prev_price, supply, circulating, liquidity)"
-                " VALUES('cap','Cap','X','memes','common',0.001,0.001,0.001,10000000,6000000,20000)"
+                " price, prev_price, supply, circulating, liquidity, reserve_coins)"
+                " VALUES('cap','Cap','X','memes','common',0.001,0.001,0.001,10000000,10000000,20000,1000000)"
             )
             meme_id = cursor.lastrowid
             await db.execute(
@@ -760,8 +740,8 @@ def test_buy_adds_liquidity_for_sells():
         async with dbmod.get_db() as db:
             cursor = await db.execute(
                 "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
-                " price, prev_price, supply, circulating, liquidity)"
-                " VALUES('pool','Pool','X','memes','common',100,100,100,1000,0,0)"
+                " price, prev_price, supply, circulating, liquidity, reserve_coins)"
+                " VALUES('pool','Pool','X','memes','common',100,100,100,1000,0,100000,1000)"
             )
             meme_id = cursor.lastrowid
             await db.commit()

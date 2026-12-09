@@ -268,7 +268,11 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "hype_cost": config.HYPE_COST,
         "currency_stars": config.CURRENCY_STARS,
         "create_cap": config.CREATE_STARS_CAP,
-        "create_price": round(config.CREATE_STARS_CAP / config.CREATE_SUPPLY, 6),
+        "create_price": round(
+            config.CREATE_STARS_CAP
+            / max(1, config.CREATE_SUPPLY * (1 - config.CREATOR_UNLOCKED_SHARE)),
+            6,
+        ),
         "create_unlocked": config.CREATOR_UNLOCKED_SHARE,
         "vesting_days": config.VESTING_DAYS,
         "dross_per_star": config.DROSS_PER_STAR,
@@ -424,6 +428,7 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "change": round(change, 2),
         "hidden": bool(meme.get("hidden")),
         "liquidity": round(float(meme.get("liquidity") or 0), 6),
+        "reserve": round(float(meme.get("reserve_coins") or 0), 6),
         "locked": max(
             0,
             (locked_rows[0]["total"] - locked_rows[0]["released"]) if locked_rows else 0,
@@ -604,19 +609,16 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         u = dict(rows[0])
         unlimited = False
 
-        old_price = meme["price"]
-        impact = min(
-            data.amount / (data.amount + config.TRADE_DEPTH),
-            config.MAX_TRADE_IMPACT,
-        )
-        new_price = min(
-            old_price * (1 + impact),
-            meme["base_price"] * config.MAX_PRICE_MULT,
-        )
-        fill = (old_price + new_price) / 2
-        cost = round(fill * data.amount, 6)
+        liquidity = float(meme.get("liquidity") or 0)
+        reserve = float(meme.get("reserve_coins") or 0)
+        if reserve <= 0 or data.amount >= reserve:
+            raise HTTPException(status_code=400, detail="В пуле недостаточно монет")
+        cost = round(liquidity * data.amount / (reserve - data.amount), 6)
         cost_micro = to_micro(cost)
-        liquidity_add = 0 if unlimited else cost
+        effective = cost / data.amount
+        new_liquidity = liquidity + cost
+        new_reserve = reserve - data.amount
+        new_price = new_liquidity / new_reserve
 
         if unlimited:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
@@ -635,11 +637,11 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
                 "ON CONFLICT(user_id, meme_id) DO UPDATE SET "
                 "avg_price=(holdings.avg_price*holdings.amount + excluded.avg_price*excluded.amount)/(holdings.amount+excluded.amount), "
                 "amount=holdings.amount+excluded.amount",
-                (u["id"], meme["id"], data.amount, fill),
+                (u["id"], meme["id"], data.amount, effective),
             )
             await db.execute(
-                "UPDATE memes SET price=?, circulating=circulating+?, liquidity=liquidity+? WHERE id=?",
-                (new_price, data.amount, liquidity_add, meme["id"]),
+                "UPDATE memes SET price=?, liquidity=?, reserve_coins=? WHERE id=?",
+                (new_price, new_liquidity, new_reserve, meme["id"]),
             )
             await db.execute(
                 "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
@@ -647,7 +649,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             )
             await db.execute(
                 "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
-                (u["id"], meme["id"], "buy", data.amount, fill),
+                (u["id"], meme["id"], "buy", data.amount, effective),
             )
             await db.commit()
         except Exception:  # noqa: BLE001 - сбой посреди операции
@@ -692,25 +694,19 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if holding["amount"] < data.amount:
             raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
-        old_price = meme["price"]
-        impact = min(
-            data.amount / (data.amount + config.TRADE_DEPTH),
-            config.MAX_TRADE_IMPACT,
-        )
-        new_price = max(old_price * (1 - impact), config.MIN_PRICE)
-        fill = (old_price + new_price) / 2
-        gross = fill * data.amount
+        liquidity = float(meme.get("liquidity") or 0)
+        reserve = float(meme.get("reserve_coins") or 0)
+        if liquidity <= 0:
+            raise HTTPException(status_code=400, detail="В пуле нет DROSS")
+        gross = round(liquidity * data.amount / (reserve + data.amount), 6)
         fee = round(gross * config.SELL_FEE, 6)
         revenue = round(gross - fee, 6)
         fee_micro = to_micro(fee)
         revenue_micro = to_micro(revenue)
-
-        available = float(meme.get("liquidity") or 0)
-        if gross > available + 1e-9:
-            raise HTTPException(
-                status_code=400,
-                detail="Недостаточно ликвидности для такого объёма — продай меньше",
-            )
+        effective = gross / data.amount
+        new_liquidity = max(0.0, liquidity - gross)
+        new_reserve = reserve + data.amount
+        new_price = max(new_liquidity / new_reserve, config.MIN_PRICE)
 
         left = holding["amount"] - data.amount
 
@@ -739,9 +735,8 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
                         (config.OWNER_TG_ID, None, "Владелец", to_micro(config.START_BALANCE) + fee_micro),
                     )
             await db.execute(
-                "UPDATE memes SET price=?, circulating=MAX(0, circulating-?),"
-                " liquidity=MAX(0, liquidity-?) WHERE id=?",
-                (new_price, data.amount, gross, meme["id"]),
+                "UPDATE memes SET price=?, liquidity=?, reserve_coins=? WHERE id=?",
+                (new_price, new_liquidity, new_reserve, meme["id"]),
             )
             await db.execute(
                 "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
@@ -749,7 +744,7 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             )
             await db.execute(
                 "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
-                (user["id"], meme["id"], "sell", data.amount, fill),
+                (user["id"], meme["id"], "sell", data.amount, effective),
             )
             await db.execute(
                 "UPDATE users SET balance=balance+?, xp=xp+? WHERE id=?",
@@ -1391,7 +1386,14 @@ async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)
         "ok": True,
         "meme_id": meme_id,
         "deposit": deposit,
-        "price": round(max(deposit / config.CREATE_SUPPLY, config.MIN_PRICE), 6),
+        "price": round(
+            max(
+                deposit
+                / max(1, config.CREATE_SUPPLY * (1 - config.CREATOR_UNLOCKED_SHARE)),
+                config.MIN_PRICE,
+            ),
+            6,
+        ),
     }
 
 
