@@ -414,6 +414,20 @@ async def _prepare(db) -> None:
     # Одноразовые миграции данных.
     await db.execute("CREATE TABLE IF NOT EXISTS app_migrations(name TEXT PRIMARY KEY)")
 
+    # Пользовательские валюты, созданные до появления резерва, получают
+    # стартовую ликвидность, чтобы автор мог продавать свои монеты.
+    applied = await db.execute_fetchall(
+        "SELECT 1 FROM app_migrations WHERE name='user_liquidity_v1'"
+    )
+    if not applied:
+        await db.execute(
+            "UPDATE memes SET liquidity = ? WHERE slug LIKE 'user-%' AND liquidity < ?",
+            (config.CREATE_STARS_CAP, config.CREATE_STARS_CAP),
+        )
+        await db.execute(
+            "INSERT INTO app_migrations(name) VALUES('user_liquidity_v1')"
+        )
+
     # Ликвидность: суммарный DROSS-резерв, из которого платятся продажи.
     # Ограничивает выплаты тем, что реально внесли покупатели + сид.
     applied = await db.execute_fetchall(

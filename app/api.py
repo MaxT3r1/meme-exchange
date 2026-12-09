@@ -1472,7 +1472,7 @@ async def admin_memes(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         rows = await db.execute_fetchall(
             "SELECT m.id, m.title, m.slug, m.supply, m.circulating, m.hidden,"
-            " m.creator_id, u.tg_id AS creator_tg, u.username,"
+            " m.creator_id, m.liquidity, u.tg_id AS creator_tg, u.username,"
             " (SELECT amount FROM holdings h WHERE h.user_id=m.creator_id"
             "  AND h.meme_id=m.id) AS creator_holding,"
             " (SELECT total-released FROM locked_holdings l WHERE l.user_id=m.creator_id"
