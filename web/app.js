@@ -51,6 +51,8 @@ let createIconData = '';
 let clickCount = 0;
 let clickEarned = 0;
 let clickReward = 0.001;
+let tradeDepth = 10000;
+let maxTradeImpact = 0.9;
 let clickerState = null;
 let lastClickAt = 0;
 let priceHistoryLocal = {};
@@ -114,6 +116,8 @@ async function loadMe() {
   withdrawFee = me.withdraw_fee ?? 0.02;
   unlimited = !!me.unlimited;
   clickReward = me.click_reward || 0.001;
+  tradeDepth = me.trade_depth || 10000;
+  maxTradeImpact = me.max_trade_impact || 0.9;
   document.getElementById('balance').textContent = unlimited ? '∞' : fmt(me.balance);
   document.getElementById('streak').textContent = me.streak;
   document.getElementById('level').textContent = me.level;
@@ -902,11 +906,25 @@ async function render() {
 
 /* ---------- trade modal ---------- */
 
+function maxBuyAmount(price, remaining) {
+  const balance = me ? me.balance : 0;
+  let lo = 0;
+  let hi = Math.max(0, Math.min(1000000000, remaining));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const impact = Math.min(mid / (mid + tradeDepth), maxTradeImpact);
+    const fill = (price + price * (1 + impact)) / 2;
+    if (fill * mid <= balance) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
 async function openTrade(id, side) {
   try {
     const d = await api(`/meme/${id}?period=1h`);
+    const remaining = Math.max(0, (d.supply || 0) - (d.circulating || 0));
     const max = side === 'buy'
-      ? (unlimited ? 1000000000 : Math.min(1000000000, Math.floor((me ? me.balance : 0) / d.price)))
+      ? maxBuyAmount(d.price, remaining)
       : Math.min(1000000000, d.owned);
 
     trade = {
@@ -918,6 +936,7 @@ async function openTrade(id, side) {
       title: d.title,
       amount: max > 0 ? 1 : 0,
       max,
+      remaining,
     };
     renderTrade();
   } catch (e) { toast(e.message, true); }
@@ -985,11 +1004,14 @@ function updateTrade() {
     input.value = 0;
     input.disabled = true;
     totalEl.textContent = '0 DROSS';
-    btn.textContent = t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты';
+    const noSupply = t.side === 'buy' && t.remaining <= 0;
+    btn.textContent = noSupply
+      ? 'Тираж закончился'
+      : (t.side === 'buy' ? 'Недостаточно DROSS' : 'Нет валюты');
     btn.disabled = true;
-    hint.textContent = t.side === 'buy'
-      ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS`
-      : 'Купи немного, чтобы продавать';
+    hint.textContent = noSupply
+      ? 'Все монеты уже в обороте — купить можно только у других игроков после продажи'
+      : (t.side === 'buy' ? `Баланс: ${fmt(me ? me.balance : 0)} DROSS` : 'Купи немного, чтобы продавать');
     return;
   }
 

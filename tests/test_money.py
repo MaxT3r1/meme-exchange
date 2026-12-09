@@ -295,7 +295,7 @@ def test_creation_price_matches_cap():
         unlocked = int(api.config.CREATE_SUPPLY * api.config.CREATOR_UNLOCKED_SHARE)
         assert abs(row["price"] - api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY) < 1e-9
         assert row["supply"] == api.config.CREATE_SUPPLY
-        assert row["circulating"] == unlocked
+        assert row["circulating"] == api.config.CREATE_SUPPLY
         assert holding[0]["amount"] == unlocked
         assert locked and locked[0]["total"] == api.config.CREATE_SUPPLY - unlocked
 
@@ -501,7 +501,7 @@ def test_concurrent_vesting_release_does_not_double():
                 (user["id"], 1, 8_000_000, 0, now - 15 * 86400, now + 15 * 86400),
             )
             await db.execute(
-                "UPDATE memes SET circulating=2000000, price=0.002 WHERE id=1"
+                "UPDATE memes SET circulating=10000000, price=0.002 WHERE id=1"
             )
             await db.commit()
 
@@ -525,7 +525,7 @@ def test_concurrent_vesting_release_does_not_double():
             )
         assert abs(locked[0]["released"] - 4_000_000) <= 10
         assert abs(holding[0]["amount"] - 6_000_000) <= 10
-        assert abs(meme[0]["circulating"] - 6_000_000) <= 10
+        assert meme[0]["circulating"] == 10_000_000
 
     run(scenario())
 

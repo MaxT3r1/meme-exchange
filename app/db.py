@@ -353,6 +353,16 @@ async def _prepare(db) -> None:
         except Exception:  # noqa: BLE001 - колонка уже есть
             pass
 
+    # Для пользовательских валют circulating = все выпущенные монеты
+    # (холдинги + заблокированные), а не только свободный float.
+    await db.execute(
+        "UPDATE memes SET circulating = MIN(supply,"
+        " COALESCE((SELECT SUM(amount) FROM holdings h WHERE h.meme_id=memes.id),0)"
+        " + COALESCE((SELECT SUM(total-released) FROM locked_holdings l"
+        "   WHERE l.meme_id=memes.id),0))"
+        " WHERE slug LIKE 'user-%'"
+    )
+
     # Однократный перевод балансов из DROSS в целые микро-DROSS.
     # UPDATE выполняется триггером в той же транзакции, что и INSERT флага,
     # поэтому повторный запуск не удвоит балансы.

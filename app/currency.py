@@ -62,7 +62,7 @@ async def finalize_draft(draft_id: int) -> int | None:
             "INSERT OR IGNORE INTO memes("
             "slug, title, emoji, theme, rarity, base_price, price, prev_price, supply, circulating, hype, creator_id, liquidity"
             ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (slug, draft["title"], emoji, "user", "custom", base_price, price, price, supply, 0, 0, draft["user_id"], deposit),
+            (slug, draft["title"], emoji, "user", "custom", base_price, price, price, supply, coins, 0, draft["user_id"], deposit),
         )
 
         rows = await db.execute_fetchall("SELECT id FROM memes WHERE slug=?", (slug,))
@@ -80,9 +80,6 @@ async def finalize_draft(draft_id: int) -> int | None:
                 "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
                 "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
                 (draft["user_id"], meme_id, unlocked, price),
-            )
-            await db.execute(
-                "UPDATE memes SET circulating=circulating+? WHERE id=?", (unlocked, meme_id)
             )
         if locked > 0:
             await db.execute(
@@ -152,10 +149,6 @@ async def release_locked(db, user_id: int, meme_id: int | None = None) -> None:
             "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
             "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
             (user_id, row["meme_id"], unlock, creation_price),
-        )
-        await db.execute(
-            "UPDATE memes SET circulating=circulating+? WHERE id=?",
-            (unlock, row["meme_id"]),
         )
         changed = True
     if changed:

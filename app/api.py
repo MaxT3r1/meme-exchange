@@ -281,6 +281,8 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "owner_free": user["tg_id"] == config.OWNER_TG_ID,
         "unlimited": False,
         "click_reward": config.CLICK_REWARD,
+        "trade_depth": config.TRADE_DEPTH,
+        "max_trade_impact": config.MAX_TRADE_IMPACT,
     }
 
 
@@ -600,8 +602,17 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         u = dict(rows[0])
         unlimited = False
 
-        if meme["circulating"] + data.amount > meme["supply"]:
-            raise HTTPException(status_code=400, detail="Тираж закончился")
+        remaining = max(0, int(meme["supply"]) - int(meme["circulating"]))
+        if remaining <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Тираж закончился: все монеты уже в обороте",
+            )
+        if data.amount > remaining:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Тираж закончился: можно купить не больше {remaining}",
+            )
 
         old_price = meme["price"]
         impact = min(
