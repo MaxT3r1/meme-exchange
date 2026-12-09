@@ -134,11 +134,22 @@ CREATE TABLE IF NOT EXISTS reports (
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS locked_holdings (
+    user_id     INTEGER NOT NULL,
+    meme_id     INTEGER NOT NULL,
+    total       INTEGER NOT NULL,
+    released    INTEGER NOT NULL DEFAULT 0,
+    start_ts    INTEGER NOT NULL,
+    end_ts      INTEGER NOT NULL,
+    PRIMARY KEY (user_id, meme_id)
+);
+
 CREATE TABLE IF NOT EXISTS withdrawal_notifications (
     withdrawal_id INTEGER PRIMARY KEY,
     attempts      INTEGER NOT NULL DEFAULT 0,
     next_at       INTEGER NOT NULL DEFAULT 0,
     sent          INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'pending',
     last_error    TEXT
 );
 
@@ -295,6 +306,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE star_payments ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
         "ALTER TABLE users ADD COLUMN paid_balance INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE withdrawal_notifications ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'",
         "ALTER TABLE memes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
     ):
         try:

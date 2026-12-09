@@ -50,6 +50,9 @@ async def finalize_draft(draft_id: int) -> int | None:
         supply = config.CREATE_SUPPLY
         price = max(deposit / supply, config.MIN_PRICE)
         coins = min(supply, int(deposit / price))
+        unlocked = max(1, int(coins * config.CREATOR_UNLOCKED_SHARE))
+        locked = max(0, coins - unlocked)
+        now = int(time.time())
 
         base_price = max(price, config.MIN_PRICE)
         slug = f"user-{draft_id}"
@@ -72,13 +75,28 @@ async def finalize_draft(draft_id: int) -> int | None:
                 (meme_id, "image/webp", icon_data),
             )
 
-        if coins > 0:
+        if unlocked > 0:
             await db.execute(
                 "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
                 "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
-                (draft["user_id"], meme_id, coins, price),
+                (draft["user_id"], meme_id, unlocked, price),
             )
-            await db.execute("UPDATE memes SET circulating=circulating+? WHERE id=?", (coins, meme_id))
+            await db.execute(
+                "UPDATE memes SET circulating=circulating+? WHERE id=?", (unlocked, meme_id)
+            )
+        if locked > 0:
+            await db.execute(
+                "INSERT OR REPLACE INTO locked_holdings("
+                " user_id, meme_id, total, released, start_ts, end_ts"
+                ") VALUES(?,?,?,0,?,?)",
+                (
+                    draft["user_id"],
+                    meme_id,
+                    locked,
+                    now,
+                    now + max(1, config.VESTING_DAYS) * 86400,
+                ),
+            )
 
         await db.execute(
             "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
@@ -89,6 +107,50 @@ async def finalize_draft(draft_id: int) -> int | None:
         )
         await db.commit()
         return meme_id
+
+
+async def release_locked(db, user_id: int, meme_id: int | None = None) -> None:
+    """Разблокирует долю автора по расписанию вестинга."""
+    if meme_id is None:
+        rows = await db.execute_fetchall(
+            "SELECT * FROM locked_holdings WHERE user_id=?", (user_id,)
+        )
+    else:
+        rows = await db.execute_fetchall(
+            "SELECT * FROM locked_holdings WHERE user_id=? AND meme_id=?", (user_id, meme_id)
+        )
+    now = int(time.time())
+    changed = False
+    for row in rows:
+        total = int(row["total"] or 0)
+        released = int(row["released"] or 0)
+        start = int(row["start_ts"] or 0)
+        end = int(row["end_ts"] or 0)
+        if total <= released or now <= start:
+            continue
+        if end <= start or now >= end:
+            target = total
+        else:
+            target = int(total * (now - start) / (end - start))
+        unlock = target - released
+        if unlock <= 0:
+            continue
+        await db.execute(
+            "UPDATE locked_holdings SET released=released+? WHERE user_id=? AND meme_id=?",
+            (unlock, user_id, row["meme_id"]),
+        )
+        await db.execute(
+            "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id, meme_id) DO UPDATE SET amount=holdings.amount+excluded.amount",
+            (user_id, row["meme_id"], unlock, 0),
+        )
+        await db.execute(
+            "UPDATE memes SET circulating=circulating+? WHERE id=?",
+            (unlock, row["meme_id"]),
+        )
+        changed = True
+    if changed:
+        await db.commit()
 
 
 @money_operation

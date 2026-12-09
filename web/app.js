@@ -35,6 +35,8 @@ let hypeCost = 10;
 let currencyStars = 99;
 let createCap = 20000;
 let createPrice = 0.002;
+let createUnlocked = 0.2;
+let vestingDays = 30;
 let ownerFree = false;
 let drossPerStar = 1000;
 let withdrawRate = 1500;
@@ -99,6 +101,8 @@ async function loadMe() {
   currencyStars = me.currency_stars || 99;
   createCap = me.create_cap || 20000;
   createPrice = me.create_price || 0.002;
+  createUnlocked = me.create_unlocked ?? 0.2;
+  vestingDays = me.vesting_days || 30;
   ownerFree = !!me.owner_free;
   drossPerStar = me.dross_per_star || 1000;
   withdrawRate = me.withdraw_rate || 1500;
@@ -176,7 +180,7 @@ function portfolioHTML(d) {
           ${coinIcon(it)}
           <div class="grow">
             <div class="title">${esc(it.title)}</div>
-            <div class="sub">${it.amount} шт · средняя ${fmt(it.avg_price)}${it.hidden ? ' · <span class="down">скрыто модерацией</span>' : ''}</div>
+            <div class="sub">${it.amount} шт · средняя ${fmt(it.avg_price)}${it.locked ? ` · 🔒 ${fmt(it.locked)} в вестинге` : ''}${it.hidden ? ' · <span class="down">скрыто модерацией</span>' : ''}</div>
           </div>
           <div class="pricebox">
             <div class="price">${fmt(it.value)}</div>
@@ -539,6 +543,7 @@ function detailHTML(d) {
       <div><span>Объём рынка</span><b>${fmt(d.market_cap)}</b></div>
       <div><span>В обороте</span><b>${fmt(d.circulating)}</b></div>
       <div><span>У тебя</span><b>${d.owned} шт</b></div>
+      <div><span>В вестинге</span><b>${fmt(d.locked || 0)} шт</b></div>
       <div><span>Хайп</span><b>🔥 ${d.hype}</b></div>
     </div>
 
@@ -722,8 +727,8 @@ function createHTML() {
     ? '<button class="claim" id="create-free-btn" onclick="submitFreeCurrency()">Создать бесплатно (владелец)</button>'
     : `<button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>`;
   const note = ownerFree
-    ? 'Ты владелец — создание бесплатное. Стартовый объём рынка начисляется автоматически.'
-    : `Создание стоит ${currencyStars} ⭐. Стартовый объём рынка начисляется автоматически — отдельно покупать DROSS не нужно.`;
+    ? `Ты владелец — создание бесплатное. ${Math.round(createUnlocked * 100)}% тиража сразу, остальное — за ${vestingDays} дней. Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.`
+    : `Создание стоит ${currencyStars} ⭐. ${Math.round(createUnlocked * 100)}% тиража сразу, остальное — за ${vestingDays} дней. Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.`;
 
   return `<div class="section-title">Своя валюта <span>${ownerFree ? 'бесплатно' : `${currencyStars} ⭐`}</span></div>
     <div class="form">
@@ -740,13 +745,13 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <div class="trade-total"><span>Стартовый объём рынка</span><b>${fmt(createCap)} DROSS</b></div>
-      <div class="sub">Цена ${fmt(price)} DROSS · тираж 10 000 000 · все монеты достаются тебе</div>
+      <div class="trade-total"><span>Оценка при создании</span><b>${fmt(createCap)} DROSS</b></div>
+      <div class="sub">Цена ${fmt(price)} DROSS · сразу ${Math.round(createUnlocked * 100)}% монет · остальное разблокируется за ${vestingDays} дней</div>
       <label class="check"><input id="f-terms" type="checkbox">
         Мне 18+ (или есть согласие родителей). Я принимаю <a href="/terms" target="_blank">условия</a>: мем-коины не имеют денежной стоимости</label>
       ${action}
     </div>
-    <div class="note">${note} Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.</div>`;
+    <div class="note">${note}</div>`;
 }
 
 function readCurrencyForm() {

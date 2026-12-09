@@ -286,11 +286,18 @@ def test_creation_price_matches_cap():
                 "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
                 (user["id"], meme_id),
             )
+        async with dbmod.get_db() as db:
+            locked = await db.execute_fetchall(
+                "SELECT total, released FROM locked_holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
         row = rows[0]
+        unlocked = int(api.config.CREATE_SUPPLY * api.config.CREATOR_UNLOCKED_SHARE)
         assert abs(row["price"] - api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY) < 1e-9
         assert row["supply"] == api.config.CREATE_SUPPLY
-        assert row["circulating"] == api.config.CREATE_SUPPLY
-        assert holding[0]["amount"] == api.config.CREATE_SUPPLY
+        assert row["circulating"] == unlocked
+        assert holding[0]["amount"] == unlocked
+        assert locked and locked[0]["total"] == api.config.CREATE_SUPPLY - unlocked
 
     run(scenario())
 
@@ -326,6 +333,17 @@ def test_account_delete_blocks_relogin():
                 "INSERT INTO star_payments(charge_id, tg_id, kind, amount)"
                 " VALUES('del-charge', 1, 'dross', 1000000)"
             )
+            cursor = await db.execute(
+                "INSERT INTO withdrawals(user_id, stars, dross, fee, status)"
+                " VALUES(?,100,15000,0,'paid')",
+                (user["id"],),
+            )
+            wid = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO withdrawal_notifications(withdrawal_id, sent, status)"
+                " VALUES(?,1,'failed')",
+                (wid,),
+            )
             await db.commit()
         await api.delete_account(api.DeleteAccountIn(confirm=True), user)
         async with dbmod.get_db() as db:
@@ -334,7 +352,10 @@ def test_account_delete_blocks_relogin():
             pay = await db.execute_fetchall(
                 "SELECT tg_id FROM star_payments WHERE charge_id='del-charge'"
             )
+            notes = await db.execute_fetchall("SELECT 1 FROM withdrawal_notifications")
+            wds = await db.execute_fetchall("SELECT 1 FROM withdrawals")
         assert pay and pay[0]["tg_id"] == 0
+        assert not notes and not wds
         assert not gone and tomb
         with pytest.raises(HTTPException) as exc:
             await api.current_user(signed_init())
@@ -356,7 +377,7 @@ def test_banned_user_blocked():
     run(scenario())
 
 
-def test_creation_payback_is_earned_dross_only():
+def test_creation_vesting_prevents_instant_payback():
     async def scenario():
         user = await make_user(balance_dross=0)
         async with dbmod.get_db() as db:
@@ -369,18 +390,45 @@ def test_creation_payback_is_earned_dross_only():
             await db.commit()
         meme_id = await currency.finalize_draft(draft_id)
         assert meme_id
-        await api.sell(api.TradeIn(meme_id=meme_id, amount=api.config.CREATE_SUPPLY), user)
+
+        async with dbmod.get_db() as db:
+            holding = await db.execute_fetchall(
+                "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
+            locked = await db.execute_fetchall(
+                "SELECT total FROM locked_holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
+            await db.commit()
+        assert locked and locked[0]["total"] > 0
+
+        await api.sell(api.TradeIn(meme_id=meme_id, amount=holding[0]["amount"]), user)
+
+        # Эмулируем окончание вестинга.
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "UPDATE locked_holdings SET start_ts=?, end_ts=? WHERE user_id=? AND meme_id=?",
+                (int(time.time()) - 100, int(time.time()) - 1, user["id"], meme_id),
+            )
+            await db.commit()
+            await currency.release_locked(db, user["id"], meme_id)
+            holding = await db.execute_fetchall(
+                "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
+        await api.sell(api.TradeIn(meme_id=meme_id, amount=holding[0]["amount"]), user)
+
         proceeds = await get_balance(user["id"])
         stars_value = api.config.CURRENCY_STARS * api.config.DROSS_PER_STAR
-        assert proceeds > stars_value
+        assert proceeds < stars_value  # вестинг не даёт мгновенную окупаемость
         async with dbmod.get_db() as db:
             rows = await db.execute_fetchall(
                 "SELECT paid_balance FROM users WHERE id=?", (user["id"],)
             )
-        assert rows[0]["paid_balance"] == 0  # это earned DROSS, не для вывода
+        assert rows[0]["paid_balance"] == 0  # earned DROSS, не для вывода
 
     run(scenario())
-
 
 def test_hidden_meme_disappears_from_market():
     async def scenario():

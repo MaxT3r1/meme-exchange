@@ -102,7 +102,7 @@ async def set_status(withdrawal_id: int, status: str) -> dict | None:
                 (refund, refund, item["user_id"]),
             )
         await db.execute(
-            "UPDATE withdrawal_notifications SET sent=1 WHERE withdrawal_id=?",
+            "UPDATE withdrawal_notifications SET sent=1, status='sent' WHERE withdrawal_id=?",
             (withdrawal_id,),
         )
         await db.commit()

@@ -240,8 +240,10 @@ async def cmd_withdrawals(message: Message) -> None:
         return
     async with get_db() as db:
         rows = await db.execute_fetchall(
-            "SELECT w.id, w.stars, w.dross, w.fee, u.username, u.first_name"
+            "SELECT w.id, w.stars, w.dross, w.fee, u.username, u.first_name,"
+            " COALESCE(n.status,'pending') AS notify_status"
             " FROM withdrawals w JOIN users u ON u.id=w.user_id"
+            " LEFT JOIN withdrawal_notifications n ON n.withdrawal_id=w.id"
             " WHERE w.status='pending' ORDER BY w.id DESC LIMIT 10"
         )
     if not rows:
@@ -252,7 +254,8 @@ async def cmd_withdrawals(message: Message) -> None:
     for r in rows:
         who = r["first_name"] or "Игрок"
         username = f" (@{r['username']})" if r["username"] else ""
-        lines.append(f"#{r['id']} · {r['stars']} ⭐ · {r['dross']} DROSS · {who}{username}")
+        flag = " ⚠️" if r["notify_status"] == "failed" else ""
+        lines.append(f"#{r['id']} · {r['stars']} ⭐ · {r['dross']} DROSS · {who}{username}{flag}")
         buttons.append([
             InlineKeyboardButton(text=f"#{r['id']} ✅", callback_data=f"wd:paid:{r['id']}"),
             InlineKeyboardButton(text="❌", callback_data=f"wd:reject:{r['id']}"),

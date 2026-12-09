@@ -55,5 +55,7 @@ SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@MaxT3r1").strip()
 WITHDRAW_FEE = float(os.getenv("WITHDRAW_FEE", "0"))
 CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "10000000"))
 CREATE_STARS_CAP = int(os.getenv("CREATE_STARS_CAP", "20000"))
+CREATOR_UNLOCKED_SHARE = float(os.getenv("CREATOR_UNLOCKED_SHARE", "0.2"))
+VESTING_DAYS = int(os.getenv("VESTING_DAYS", "30"))
 
 WEB_DIR = BASE_DIR / "web"

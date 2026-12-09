@@ -265,6 +265,8 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "currency_stars": config.CURRENCY_STARS,
         "create_cap": config.CREATE_STARS_CAP,
         "create_price": round(config.CREATE_STARS_CAP / config.CREATE_SUPPLY, 6),
+        "create_unlocked": config.CREATOR_UNLOCKED_SHARE,
+        "vesting_days": config.VESTING_DAYS,
         "dross_per_star": config.DROSS_PER_STAR,
         "withdraw_rate": config.WITHDRAW_RATE,
         "withdrawals_enabled": config.WITHDRAWALS_ENABLED,
@@ -356,8 +358,14 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         if not rows:
             raise HTTPException(status_code=404, detail="Мем не найден")
         meme = dict(rows[0])
+        await currency.release_locked(db, user["id"], meme_id)
         holdings = await db.execute_fetchall(
             "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
+        )
+        locked_rows = await db.execute_fetchall(
+            "SELECT total, released, end_ts FROM locked_holdings"
+            " WHERE user_id=? AND meme_id=?",
+            (user["id"], meme_id),
         )
         owned = holdings[0]["amount"] if holdings else 0
         if meme.get("hidden") and user["tg_id"] != config.OWNER_TG_ID and owned <= 0:
@@ -407,6 +415,11 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         "price": round(meme["price"], 6),
         "change": round(change, 2),
         "hidden": bool(meme.get("hidden")),
+        "locked": max(
+            0,
+            (locked_rows[0]["total"] - locked_rows[0]["released"]) if locked_rows else 0,
+        ),
+        "unlock_at": locked_rows[0]["end_ts"] if locked_rows else None,
         "supply": meme["supply"],
         "circulating": meme["circulating"],
         "market_cap": round(meme["price"] * meme["circulating"], 6),
@@ -661,6 +674,7 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         if not rows:
             raise HTTPException(status_code=404, detail="Мем не найден")
         meme = dict(rows[0])
+        await currency.release_locked(db, user["id"], data.meme_id)
 
         rows = await db.execute_fetchall(
             "SELECT * FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], data.meme_id)
@@ -826,11 +840,15 @@ async def find_recipient(db, raw: str, sender_id: int) -> dict:
 @app.get("/api/portfolio")
 async def portfolio(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
+        await currency.release_locked(db, user["id"])
         rows = await db.execute_fetchall(
             "SELECT h.amount, h.avg_price, m.*,"
             " EXISTS(SELECT 1 FROM meme_icons i WHERE i.meme_id = m.id) AS has_icon "
             "FROM holdings h JOIN memes m ON m.id = h.meme_id WHERE h.user_id=? ORDER BY m.theme",
             (user["id"],),
+        )
+        locked_rows = await db.execute_fetchall(
+            "SELECT * FROM locked_holdings WHERE user_id=?", (user["id"],)
         )
         values = await db.execute_fetchall(
             "SELECT balance, paid_balance FROM users WHERE id=?", (user["id"],)
@@ -844,6 +862,12 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
             "WHERE t.from_user=? OR t.to_user=? ORDER BY t.id DESC LIMIT 10",
             (user["id"], user["id"]),
         )
+
+    locked_map = {
+        int(lr["meme_id"]): max(0, int(lr["total"]) - int(lr["released"]))
+        for lr in locked_rows
+    }
+    unlock_map = {int(lr["meme_id"]): lr["end_ts"] for lr in locked_rows}
 
     items = []
     total_value = 0.0
@@ -865,6 +889,41 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
                 "price": round(r["price"], 6),
                 "value": round(value, 6),
                 "hidden": bool(r.get("hidden")),
+                "locked": locked_map.get(r["id"], 0),
+                "unlock_at": unlock_map.get(r["id"]),
+                "has_icon": bool(r.get("has_icon")),
+            }
+        )
+
+    have_ids = {item["id"] for item in items}
+    for lr in locked_rows:
+        remaining = max(0, int(lr["total"]) - int(lr["released"]))
+        meme_id = int(lr["meme_id"])
+        if remaining <= 0 or meme_id in have_ids:
+            continue
+        async with get_db() as db:
+            memes = await db.execute_fetchall(
+                "SELECT m.*, EXISTS(SELECT 1 FROM meme_icons i WHERE i.meme_id=m.id)"
+                " AS has_icon FROM memes m WHERE m.id=?",
+                (meme_id,),
+            )
+        if not memes:
+            continue
+        r = dict(memes[0])
+        items.append(
+            {
+                "id": r["id"],
+                "title": r["title"],
+                "emoji": r["emoji"],
+                "theme": r["theme"],
+                "rarity": r["rarity"],
+                "amount": 0,
+                "avg_price": 0,
+                "price": round(r["price"], 6),
+                "value": 0,
+                "hidden": bool(r.get("hidden")),
+                "locked": remaining,
+                "unlock_at": lr["end_ts"],
                 "has_icon": bool(r.get("has_icon")),
             }
         )
@@ -1041,6 +1100,11 @@ async def delete_account(data: DeleteAccountIn, user: dict = Depends(current_use
         )
         if pending:
             raise HTTPException(status_code=400, detail="Сначала дождись решения по выводу")
+        await db.execute(
+            "DELETE FROM withdrawal_notifications WHERE withdrawal_id IN"
+            " (SELECT id FROM withdrawals WHERE user_id=?)",
+            (user["id"],),
+        )
         for table, column in (
             ("holdings", "user_id"),
             ("clickers", "user_id"),
@@ -1074,9 +1138,14 @@ async def leaderboard(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
         users = await db.execute_fetchall("SELECT id, tg_id, first_name, username, balance FROM users")
         holdings = await db.execute_fetchall(
-            "SELECT h.user_id, SUM(h.amount * m.price) AS value FROM holdings h "
-            "JOIN memes m ON m.id = h.meme_id WHERE COALESCE(m.hidden,0)=0"
-            " GROUP BY h.user_id"
+            "SELECT user_id, SUM(value) AS value FROM ("
+            " SELECT h.user_id, h.amount * m.price AS value FROM holdings h"
+            "  JOIN memes m ON m.id=h.meme_id WHERE COALESCE(m.hidden,0)=0"
+            " UNION ALL"
+            " SELECT l.user_id, (l.total-l.released) * m.price AS value"
+            "  FROM locked_holdings l JOIN memes m ON m.id=l.meme_id"
+            "  WHERE COALESCE(m.hidden,0)=0"
+            ") GROUP BY user_id"
         )
 
     values = {row["user_id"]: row["value"] or 0 for row in holdings}
@@ -1323,7 +1392,7 @@ async def admin_withdrawals(
         rows = await db.execute_fetchall(
             "SELECT w.*, u.tg_id, u.username, u.first_name,"
             " COALESCE(n.sent,0) AS notified, COALESCE(n.attempts,0) AS attempts,"
-            " n.last_error"
+            " COALESCE(n.status,'pending') AS notify_status, n.last_error"
             " FROM withdrawals w LEFT JOIN users u ON u.id=w.user_id"
             " LEFT JOIN withdrawal_notifications n ON n.withdrawal_id=w.id"
             " WHERE (?='all' OR w.status=?) ORDER BY w.id DESC LIMIT 100",
