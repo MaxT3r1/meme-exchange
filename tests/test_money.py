@@ -50,8 +50,8 @@ async def make_user(
         )
         await db.execute(
             "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price, price,"
-            " prev_price, supply, circulating) VALUES('test','Test','🪙','memes',"
-            "'common',100,100,100,1000000,0)"
+            " prev_price, supply, circulating, liquidity) VALUES('test','Test','🪙','memes',"
+            "'common',100,100,100,1000000,0,1000000000000)"
         )
         await db.commit()
         rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
@@ -131,8 +131,8 @@ def test_pump_and_dump_exploit_is_closed():
         async with dbmod.get_db() as db:
             await db.execute(
                 "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price, price,"
-                " prev_price, supply, circulating) VALUES('pump','Pump','🪙','memes',"
-                "'common',0.001,0.001,0.001,10000000,10000000)"
+                " prev_price, supply, circulating, liquidity) VALUES('pump','Pump','🪙','memes',"
+                "'common',0.001,0.001,0.001,10000000,10000000,1000000000000)"
             )
             await db.execute(
                 "INSERT INTO holdings(user_id, meme_id, amount, avg_price)"
@@ -575,5 +575,190 @@ def test_release_uses_creation_price():
             )
         expected = api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY
         assert abs(row[0]["avg_price"] - expected) < 1e-9
+
+    run(scenario())
+
+
+def test_purge_old_user_memes_migration():
+    async def scenario():
+        user = await make_user()
+        now = int(time.time())
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "DELETE FROM app_migrations WHERE name IN"
+                " ('purge_old_user_memes_v1','purge_old_user_memes_v2')"
+            )
+            cursor = await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
+                " price, prev_price, supply, circulating, creator_id)"
+                " VALUES('user-old','Old','X','user','custom',0.1,0.1,0.1,1000,1000,?)",
+                (user["id"],),
+            )
+            old_id = cursor.lastrowid
+            cursor = await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
+                " price, prev_price, supply, circulating, creator_id)"
+                " VALUES('user-new','New','X','user','custom',0.1,0.1,0.1,1000,200,?)",
+                (user["id"],),
+            )
+            new_id = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO locked_holdings(user_id, meme_id, total, released, start_ts, end_ts)"
+                " VALUES(?,?,?,?,?,?)",
+                (user["id"], new_id, 800, 0, now, now + 30 * 86400),
+            )
+            cursor = await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
+                " price, prev_price, supply, circulating, creator_id, liquidity)"
+                " VALUES('user-legacy','Legacy','X','user','custom',0.001,0.001,0.001,1000,1000,?,1000)",
+                (user["id"],),
+            )
+            legacy_id = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO locked_holdings(user_id, meme_id, total, released, start_ts, end_ts)"
+                " VALUES(?,?,?,?,?,?)",
+                (user["id"], legacy_id, 800, 0, now, now + 30 * 86400),
+            )
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?)",
+                (user["id"], old_id, 100, 0.1),
+            )
+            await db.execute(
+                "INSERT INTO trades(user_id, meme_id, side, amount, price) VALUES(?,?,?,?,?)",
+                (user["id"], old_id, "buy", 1, 0.1),
+            )
+            await db.execute(
+                "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
+                (old_id, 0.1, now),
+            )
+            await db.execute(
+                "INSERT INTO meme_icons(meme_id, mime, data) VALUES(?,?,?)",
+                (old_id, "image/webp", "x"),
+            )
+            await db.execute(
+                "INSERT INTO reports(reporter_id, meme_id, reason) VALUES(?,?,?)",
+                (user["id"], old_id, "test"),
+            )
+            await db.execute(
+                "INSERT INTO transfers(from_user, to_user, kind, meme_id, amount)"
+                " VALUES(?,?,?,?,?)",
+                (user["id"], user["id"], "coin", old_id, 1),
+            )
+            cursor = await db.execute(
+                "INSERT INTO currency_drafts(user_id, ticker, title, emoji, deposit, status, meme_id)"
+                " VALUES(?,?,?,?,?,'paid',?)",
+                (user["id"], "OLD1", "Old", "X", 20000, old_id),
+            )
+            draft_id = cursor.lastrowid
+            await db.commit()
+
+        await dbmod.init_db()
+
+        async with dbmod.get_db() as db:
+            old = await db.execute_fetchall("SELECT 1 FROM memes WHERE id=?", (old_id,))
+            new = await db.execute_fetchall("SELECT 1 FROM memes WHERE id=?", (new_id,))
+            test_meme = await db.execute_fetchall(
+                "SELECT 1 FROM memes WHERE slug='test'"
+            )
+            deps = {}
+            for table in ("holdings", "trades", "price_history", "meme_icons", "reports"):
+                deps[table] = await db.execute_fetchall(
+                    f"SELECT 1 FROM {table} WHERE meme_id=?", (old_id,)
+                )
+            transfer = await db.execute_fetchall(
+                "SELECT meme_id FROM transfers WHERE from_user=? AND to_user=?",
+                (user["id"], user["id"]),
+            )
+            draft = await db.execute_fetchall(
+                "SELECT status, meme_id FROM currency_drafts WHERE id=?", (draft_id,)
+            )
+            locked = await db.execute_fetchall(
+                "SELECT 1 FROM locked_holdings WHERE meme_id=?", (new_id,)
+            )
+            flag = await db.execute_fetchall(
+                "SELECT 1 FROM app_migrations WHERE name='purge_old_user_memes_v1'"
+            )
+            purged = await db.execute_fetchall(
+                "SELECT 1 FROM purged_user_memes WHERE meme_id=?", (old_id,)
+            )
+            legacy = await db.execute_fetchall(
+                "SELECT 1 FROM memes WHERE id=?", (legacy_id,)
+            )
+            purged_legacy = await db.execute_fetchall(
+                "SELECT 1 FROM purged_user_memes WHERE meme_id=?", (legacy_id,)
+            )
+            flag2 = await db.execute_fetchall(
+                "SELECT 1 FROM app_migrations WHERE name='purge_old_user_memes_v2'"
+            )
+
+        assert not old
+        assert new and test_meme
+        assert all(not rows for rows in deps.values())
+        assert transfer and transfer[0]["meme_id"] is None
+        assert draft[0]["status"] == "removed" and draft[0]["meme_id"] is None
+        assert locked
+        assert flag
+        assert purged
+        assert not legacy and purged_legacy and flag2
+
+    run(scenario())
+
+
+def test_sell_rejected_when_liquidity_exhausted():
+    async def scenario():
+        user = await make_user(balance_dross=0)
+        async with dbmod.get_db() as db:
+            cursor = await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
+                " price, prev_price, supply, circulating, liquidity)"
+                " VALUES('cap','Cap','X','memes','common',0.001,1000,1000,10000000,6000000,20000)"
+            )
+            meme_id = cursor.lastrowid
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price) VALUES(?,?,?,?)",
+                (user["id"], meme_id, 6_000_000, 0.001),
+            )
+            await db.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            await api.sell(api.TradeIn(meme_id=meme_id, amount=6_000_000), user)
+        assert exc.value.status_code == 400
+
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
+        assert rows[0]["amount"] == 6_000_000
+
+    run(scenario())
+
+
+def test_buy_adds_liquidity_for_sells():
+    async def scenario():
+        user = await make_user(balance_dross=1_000_000)
+        async with dbmod.get_db() as db:
+            cursor = await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price,"
+                " price, prev_price, supply, circulating, liquidity)"
+                " VALUES('pool','Pool','X','memes','common',100,100,100,1000,0,0)"
+            )
+            meme_id = cursor.lastrowid
+            await db.commit()
+
+        await api.buy(api.TradeIn(meme_id=meme_id, amount=1), user)
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT liquidity FROM memes WHERE id=?", (meme_id,)
+            )
+        first = rows[0]["liquidity"]
+        assert first > 0
+
+        await api.sell(api.TradeIn(meme_id=meme_id, amount=1), user)
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT liquidity FROM memes WHERE id=?", (meme_id,)
+            )
+        assert rows[0]["liquidity"] < first
 
     run(scenario())

@@ -60,9 +60,9 @@ async def finalize_draft(draft_id: int) -> int | None:
 
         await db.execute(
             "INSERT OR IGNORE INTO memes("
-            "slug, title, emoji, theme, rarity, base_price, price, prev_price, supply, circulating, hype, creator_id"
-            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (slug, draft["title"], emoji, "user", "custom", base_price, price, price, supply, 0, 0, draft["user_id"]),
+            "slug, title, emoji, theme, rarity, base_price, price, prev_price, supply, circulating, hype, creator_id, liquidity"
+            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (slug, draft["title"], emoji, "user", "custom", base_price, price, price, supply, 0, 0, draft["user_id"], deposit),
         )
 
         rows = await db.execute_fetchall("SELECT id FROM memes WHERE slug=?", (slug,))

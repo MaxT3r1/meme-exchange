@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,6 +9,8 @@ import aiohttp
 import aiosqlite
 
 from . import config
+
+logger = logging.getLogger("meme.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -30,13 +33,14 @@ CREATE TABLE IF NOT EXISTS memes (
     emoji       TEXT NOT NULL,
     theme       TEXT NOT NULL,
     rarity      TEXT NOT NULL,
-    base_price  INTEGER NOT NULL,
+    base_price  REAL NOT NULL,
     price       REAL NOT NULL,
     prev_price  REAL NOT NULL,
     supply      INTEGER NOT NULL DEFAULT 1000,
     circulating INTEGER NOT NULL DEFAULT 0,
     hype        INTEGER NOT NULL DEFAULT 0,
-    creator_id  INTEGER
+    creator_id  INTEGER,
+    liquidity   REAL NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS holdings (
@@ -133,6 +137,14 @@ CREATE TABLE IF NOT EXISTS reports (
     reason      TEXT NOT NULL,
     status      TEXT NOT NULL DEFAULT 'open',
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS purged_user_memes (
+    meme_id     INTEGER PRIMARY KEY,
+    slug        TEXT,
+    title       TEXT,
+    creator_id  INTEGER,
+    deleted_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS locked_holdings (
@@ -295,6 +307,30 @@ class TursoDB:
 
 # ---------- init ----------
 
+async def _purge_user_meme(db, meme_id: int) -> None:
+    """Удаляет пользовательскую валюту и все зависимые записи, сохраняя аудит."""
+    await db.execute(
+        "INSERT OR IGNORE INTO purged_user_memes(meme_id, slug, title, creator_id)"
+        " SELECT id, slug, title, creator_id FROM memes WHERE id=?",
+        (meme_id,),
+    )
+    for table in (
+        "holdings",
+        "trades",
+        "price_history",
+        "meme_icons",
+        "locked_holdings",
+        "reports",
+    ):
+        await db.execute(f"DELETE FROM {table} WHERE meme_id=?", (meme_id,))
+    await db.execute("UPDATE transfers SET meme_id=NULL WHERE meme_id=?", (meme_id,))
+    await db.execute(
+        "UPDATE currency_drafts SET meme_id=NULL, status='removed' WHERE meme_id=?",
+        (meme_id,),
+    )
+    await db.execute("DELETE FROM memes WHERE id=?", (meme_id,))
+
+
 async def _prepare(db) -> None:
     for statement in (
         "ALTER TABLE memes ADD COLUMN supply INTEGER NOT NULL DEFAULT 1000",
@@ -310,6 +346,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE withdrawal_notifications ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'",
         "ALTER TABLE cosmetics ADD COLUMN price_dross INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE memes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE memes ADD COLUMN liquidity REAL NOT NULL DEFAULT 0",
     ):
         try:
             await db.execute(statement)
@@ -363,6 +400,60 @@ async def _prepare(db) -> None:
             " AND (price_dross IS NULL OR price_dross=0)",
             (dross, code),
         )
+
+    # Одноразовые миграции данных.
+    await db.execute("CREATE TABLE IF NOT EXISTS app_migrations(name TEXT PRIMARY KEY)")
+
+    # Ликвидность: суммарный DROSS-резерв, из которого платятся продажи.
+    # Ограничивает выплаты тем, что реально внесли покупатели + сид.
+    applied = await db.execute_fetchall(
+        "SELECT 1 FROM app_migrations WHERE name='init_liquidity_v1'"
+    )
+    if not applied:
+        await db.execute(
+            "UPDATE memes SET liquidity = CASE"
+            " WHEN base_price * supply > 1000 THEN base_price * supply"
+            " ELSE 1000 END"
+        )
+        await db.execute(
+            "INSERT INTO app_migrations(name) VALUES('init_liquidity_v1')"
+        )
+
+    # v1: старые валюты без вестинга.
+    applied = await db.execute_fetchall(
+        "SELECT 1 FROM app_migrations WHERE name='purge_old_user_memes_v1'"
+    )
+    if not applied:
+        old = await db.execute_fetchall(
+            "SELECT m.id FROM memes m WHERE m.slug LIKE 'user-%'"
+            " AND NOT EXISTS (SELECT 1 FROM locked_holdings l WHERE l.meme_id = m.id)"
+        )
+        for row in old:
+            meme_id = row["id"] if not isinstance(row, tuple) else row[0]
+            await _purge_user_meme(db, meme_id)
+        await db.execute(
+            "INSERT INTO app_migrations(name) VALUES('purge_old_user_memes_v1')"
+        )
+        if old:
+            logger.info("purged %s old user-created memes (v1)", len(old))
+
+    # v2: валюты, созданные по старой цене (base_price 0.001, cap 10k),
+    # даже если у них уже была вестинг-строка. Новые (0.002) не трогаем.
+    applied = await db.execute_fetchall(
+        "SELECT 1 FROM app_migrations WHERE name='purge_old_user_memes_v2'"
+    )
+    if not applied:
+        old = await db.execute_fetchall(
+            "SELECT id FROM memes WHERE slug LIKE 'user-%' AND base_price < 0.0015"
+        )
+        for row in old:
+            meme_id = row["id"] if not isinstance(row, tuple) else row[0]
+            await _purge_user_meme(db, meme_id)
+        await db.execute(
+            "INSERT INTO app_migrations(name) VALUES('purge_old_user_memes_v2')"
+        )
+        if old:
+            logger.info("purged %s legacy-price user memes (v2)", len(old))
 
     await db.execute(
         "INSERT INTO price_history(meme_id, price, ts) "

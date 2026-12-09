@@ -615,6 +615,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         fill = (old_price + new_price) / 2
         cost = round(fill * data.amount, 6)
         cost_micro = to_micro(cost)
+        liquidity_add = 0 if unlimited else cost
 
         if unlimited:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
@@ -636,8 +637,8 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
                 (u["id"], meme["id"], data.amount, fill),
             )
             await db.execute(
-                "UPDATE memes SET price=?, circulating=circulating+? WHERE id=?",
-                (new_price, data.amount, meme["id"]),
+                "UPDATE memes SET price=?, circulating=circulating+?, liquidity=liquidity+? WHERE id=?",
+                (new_price, data.amount, liquidity_add, meme["id"]),
             )
             await db.execute(
                 "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
@@ -702,6 +703,14 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         revenue = round(gross - fee, 6)
         fee_micro = to_micro(fee)
         revenue_micro = to_micro(revenue)
+
+        available = float(meme.get("liquidity") or 0)
+        if gross > available + 1e-9:
+            raise HTTPException(
+                status_code=400,
+                detail="Недостаточно ликвидности для такого объёма — продай меньше",
+            )
+
         left = holding["amount"] - data.amount
 
         if left == 0:
@@ -729,8 +738,9 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
                         (config.OWNER_TG_ID, None, "Владелец", to_micro(config.START_BALANCE) + fee_micro),
                     )
             await db.execute(
-                "UPDATE memes SET price=?, circulating=MAX(0, circulating-?) WHERE id=?",
-                (new_price, data.amount, meme["id"]),
+                "UPDATE memes SET price=?, circulating=MAX(0, circulating-?),"
+                " liquidity=MAX(0, liquidity-?) WHERE id=?",
+                (new_price, data.amount, gross, meme["id"]),
             )
             await db.execute(
                 "INSERT INTO price_history(meme_id, price, ts) VALUES(?,?,?)",
