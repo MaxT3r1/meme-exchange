@@ -100,13 +100,15 @@ async def get_or_create_user(db: aiosqlite.Connection, tg_id: int, username: str
     rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
     if rows:
         user = dict(rows[0])
-        await db.execute(
-            "UPDATE users SET username=COALESCE(?, username), first_name=COALESCE(?, first_name) WHERE id=?",
-            (username, first_name, user["id"]),
-        )
-        await db.commit()
-        user["username"] = username
-        user["first_name"] = first_name
+        if username != user["username"] or first_name != user["first_name"]:
+            await db.execute(
+                "UPDATE users SET username=COALESCE(?, username),"
+                " first_name=COALESCE(?, first_name) WHERE id=?",
+                (username, first_name, user["id"]),
+            )
+            await db.commit()
+            user["username"] = username
+            user["first_name"] = first_name
         return user
 
     await db.execute(
@@ -183,6 +185,15 @@ class CoinTransferIn(BaseModel):
     to: str = Field(min_length=1, max_length=64)
     meme_id: int
     amount: int = Field(gt=0, le=1_000_000_000)
+
+
+class AdminBanIn(BaseModel):
+    tg_id: int
+    banned: bool = True
+
+
+class AdminHideIn(BaseModel):
+    hidden: bool = True
 
 
 class ReportIn(BaseModel):
@@ -295,6 +306,7 @@ async def market(user: dict = Depends(current_user)) -> dict:
             "SELECT m.*, COALESCE(h.amount, 0) AS owned,"
             " EXISTS(SELECT 1 FROM meme_icons i WHERE i.meme_id = m.id) AS has_icon "
             "FROM memes m LEFT JOIN holdings h ON h.meme_id = m.id AND h.user_id = ? "
+            "WHERE COALESCE(m.hidden, 0) = 0 "
             "ORDER BY m.theme, m.base_price",
             (user["id"],),
         )
@@ -340,6 +352,8 @@ async def meme_detail(meme_id: int, period: str = "1d", user: dict = Depends(cur
         if not rows:
             raise HTTPException(status_code=404, detail="Мем не найден")
         meme = dict(rows[0])
+        if meme.get("hidden") and user["tg_id"] != config.OWNER_TG_ID:
+            raise HTTPException(status_code=404, detail="Мем не найден")
         holdings = await db.execute_fetchall(
             "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?", (user["id"], meme_id)
         )
@@ -1031,7 +1045,15 @@ async def delete_account(data: DeleteAccountIn, user: dict = Depends(current_use
         await db.execute(
             "DELETE FROM transfers WHERE from_user=? OR to_user=?", (user["id"], user["id"])
         )
+        # Созданные валюты остаются игровым контентом, но обезличиваются.
+        meme_rows = await db.execute_fetchall(
+            "SELECT id FROM memes WHERE creator_id=?", (user["id"],)
+        )
+        for row in meme_rows:
+            await db.execute("DELETE FROM meme_icons WHERE meme_id=?", (row["id"],))
         await db.execute("UPDATE memes SET creator_id=NULL WHERE creator_id=?", (user["id"],))
+        # Платёжные записи храним для аудита, но без Telegram ID.
+        await db.execute("UPDATE star_payments SET tg_id=0 WHERE tg_id=?", (user["tg_id"],))
         await db.execute("INSERT OR IGNORE INTO deleted_users(tg_id) VALUES(?)", (user["tg_id"],))
         await db.execute("DELETE FROM users WHERE id=?", (user["id"],))
         await db.commit()
@@ -1268,6 +1290,65 @@ async def status(user: dict = Depends(current_user)) -> dict:
         "error": bool(bot_state.get("error")),
         "ts": bot_state.get("ts"),
     }
+
+
+@app.get("/api/admin/reports")
+async def admin_reports(user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT r.id, r.meme_id, r.reason, r.status, r.created_at,"
+            " m.title, u.username, u.tg_id AS reporter_tg"
+            " FROM reports r LEFT JOIN memes m ON m.id=r.meme_id"
+            " LEFT JOIN users u ON u.id=r.reporter_id"
+            " ORDER BY r.id DESC LIMIT 50"
+        )
+    return {"reports": [dict(row) for row in rows]}
+
+
+@app.post("/api/admin/reports/{report_id}/close")
+async def admin_report_close(report_id: int, user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    async with get_db() as db:
+        cursor = await db.execute("UPDATE reports SET status='closed' WHERE id=?", (report_id,))
+        await db.commit()
+    if cursor.rowcount != 1:
+        raise HTTPException(status_code=404, detail="Жалоба не найдена")
+    return {"ok": True}
+
+
+@app.post("/api/admin/ban")
+async def admin_ban(data: AdminBanIn, user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    if data.tg_id == config.OWNER_TG_ID:
+        raise HTTPException(status_code=400, detail="Владельца банить нельзя")
+    async with get_db() as db:
+        cursor = await db.execute(
+            "UPDATE users SET banned=? WHERE tg_id=?",
+            (1 if data.banned else 0, data.tg_id),
+        )
+        await db.commit()
+    if cursor.rowcount != 1:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    return {"ok": True, "banned": data.banned}
+
+
+@app.post("/api/admin/memes/{meme_id}/hide")
+async def admin_hide_meme(meme_id: int, data: AdminHideIn, user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
+    async with get_db() as db:
+        cursor = await db.execute(
+            "UPDATE memes SET hidden=? WHERE id=?", (1 if data.hidden else 0, meme_id)
+        )
+        await db.commit()
+    if cursor.rowcount != 1:
+        raise HTTPException(status_code=404, detail="Мем не найден")
+    _invalidate_candles(meme_id)
+    return {"ok": True, "hidden": data.hidden}
 
 
 @app.get("/api/metrics")

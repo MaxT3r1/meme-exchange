@@ -287,6 +287,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE star_payments ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
         "ALTER TABLE users ADD COLUMN paid_balance INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE memes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             await db.execute(statement)
@@ -369,9 +370,11 @@ async def get_db():
             await client.close()
         return
 
-    db = await aiosqlite.connect(config.DB_PATH)
+    db = await aiosqlite.connect(config.DB_PATH, timeout=30)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA journal_mode=WAL")
+    await db.execute("PRAGMA busy_timeout=5000")
+    await db.execute("PRAGMA synchronous=NORMAL")
     try:
         yield db
     finally:

@@ -311,10 +311,20 @@ def test_report_deduplicates():
 def test_account_delete_blocks_relogin():
     async def scenario():
         user = await make_user()
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "INSERT INTO star_payments(charge_id, tg_id, kind, amount)"
+                " VALUES('del-charge', 1, 'dross', 1000000)"
+            )
+            await db.commit()
         await api.delete_account(api.DeleteAccountIn(confirm=True), user)
         async with dbmod.get_db() as db:
             gone = await db.execute_fetchall("SELECT 1 FROM users WHERE id=?", (user["id"],))
             tomb = await db.execute_fetchall("SELECT 1 FROM deleted_users WHERE tg_id=?", (1,))
+            pay = await db.execute_fetchall(
+                "SELECT tg_id FROM star_payments WHERE charge_id='del-charge'"
+            )
+        assert pay and pay[0]["tg_id"] == 0
         assert not gone and tomb
         with pytest.raises(HTTPException) as exc:
             await api.current_user(signed_init())
@@ -353,5 +363,24 @@ def test_creation_recoups_stars_cost():
         proceeds = await get_balance(user["id"])
         stars_value = api.config.CURRENCY_STARS * api.config.DROSS_PER_STAR
         assert proceeds > stars_value
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT paid_balance FROM users WHERE id=?", (user["id"],)
+            )
+        assert rows[0]["paid_balance"] == 0  # это earned DROSS, не для вывода
+
+    run(scenario())
+
+
+def test_hidden_meme_disappears_from_market():
+    async def scenario():
+        user = await make_user()
+        owner = {**user, "tg_id": 7904089307}
+        await api.admin_hide_meme(1, api.AdminHideIn(hidden=True), owner)
+        market = await api.market(user)
+        assert all(item["id"] != 1 for item in market["memes"])
+        with pytest.raises(HTTPException) as exc:
+            await api.meme_detail(1, "1d", user)
+        assert exc.value.status_code == 404
 
     run(scenario())
