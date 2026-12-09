@@ -32,7 +32,9 @@ const RARITY = { common: 'обычный', uncommon: 'редкий', rare: 'ле
 let me = null;
 let tab = 'clicker';
 let hypeCost = 10;
-let currencyStars = 250;
+let currencyStars = 99;
+let createCap = 20000;
+let createPrice = 0.002;
 let ownerFree = false;
 let drossPerStar = 1000;
 let withdrawRate = 1500;
@@ -94,7 +96,9 @@ function toast(msg, bad = false) {
 async function loadMe() {
   me = await api('/me');
   hypeCost = me.hype_cost;
-  currencyStars = me.currency_stars || 250;
+  currencyStars = me.currency_stars || 99;
+  createCap = me.create_cap || 20000;
+  createPrice = me.create_price || 0.002;
   ownerFree = !!me.owner_free;
   drossPerStar = me.dross_per_star || 1000;
   withdrawRate = me.withdraw_rate || 1500;
@@ -198,7 +202,27 @@ function portfolioHTML(d) {
 function complianceNote() {
   return `<div class="note">DROSS и мем-коины — внутриигровые предметы без денежной стоимости.
     Это не криптовалюта и не инвестиция. Вывод в звёзды или деньги не предусмотрен.
-    <a href="/terms" target="_blank">Условия</a> · <a href="/privacy" target="_blank">Конфиденциальность</a></div>`;
+    <a href="/terms" target="_blank">Условия</a> · <a href="/privacy" target="_blank">Конфиденциальность</a>
+    <div style="margin-top:10px"><button class="danger-link" onclick="deleteAccount()">Удалить аккаунт</button></div></div>`;
+}
+
+async function reportMeme(id) {
+  const reason = prompt('Причина жалобы (до 200 символов)');
+  if (!reason) return;
+  try {
+    await api('/report', { method: 'POST', body: JSON.stringify({ meme_id: id, reason }) });
+    toast('Жалоба отправлена');
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteAccount() {
+  if (!confirm('Удалить аккаунт и весь игровой прогресс?')) return;
+  if (!confirm('Точно удалить? Это необратимо.')) return;
+  try {
+    await api('/account/delete', { method: 'POST', body: JSON.stringify({ confirm: true }) });
+    toast('Аккаунт удалён');
+    setTimeout(() => { if (tg && tg.close) tg.close(); }, 1200);
+  } catch (e) { toast(e.message, true); }
 }
 
 function walletHTML(d) {
@@ -224,7 +248,7 @@ function walletHTML(d) {
       </label>
       <div class="trade-total"><span>К оплате</span><b id="topup-stars">—</b></div>
       <label class="check"><input id="topup-terms" type="checkbox">
-        Я принимаю <a href="/terms" target="_blank">условия</a>: DROSS — внутриигровой предмет без денежной стоимости</label>
+        Мне 18+ (или есть согласие родителей). Я принимаю <a href="/terms" target="_blank">условия</a>: DROSS — внутриигровой предмет без денежной стоимости</label>
       <button class="claim" id="topup-btn" onclick="submitTopup()">Пополнить</button>
     </div>
 
@@ -522,7 +546,8 @@ function detailHTML(d) {
       <button class="btn buy" onclick="openTrade(${d.id}, 'buy')">Купить</button>
       <button class="btn sell" onclick="openTrade(${d.id}, 'sell')">Продать</button>
       <button class="btn hype" onclick="openHype(${d.id})">🔥 Хайп · ${hypeCost}</button>
-    </div>`;
+    </div>
+    <button class="report-link" onclick="reportMeme(${d.id})">⚠️ Пожаловаться на валюту</button>`;
 }
 
 function timeLabel(ts) {
@@ -691,13 +716,13 @@ function onIconSelected(input) {
 }
 
 function createHTML() {
-  const price = 10000 / 10000000;
+  const price = createPrice;
   const action = ownerFree
     ? '<button class="claim" id="create-free-btn" onclick="submitFreeCurrency()">Создать бесплатно (владелец)</button>'
     : `<button class="claim" id="create-stars-btn" onclick="submitCurrency()">Создать за ${currencyStars} ⭐</button>`;
   const note = ownerFree
-    ? 'Ты владелец — создание бесплатное. Стартовые 10 000 DROSS объёма рынка начисляются автоматически.'
-    : `Создание стоит ${currencyStars} ⭐. Стартовые 10 000 DROSS объёма рынка начисляются автоматически — отдельно покупать DROSS не нужно.`;
+    ? 'Ты владелец — создание бесплатное. Стартовый объём рынка начисляется автоматически.'
+    : `Создание стоит ${currencyStars} ⭐. Стартовый объём рынка начисляется автоматически — отдельно покупать DROSS не нужно.`;
 
   return `<div class="section-title">Своя валюта <span>${ownerFree ? 'бесплатно' : `${currencyStars} ⭐`}</span></div>
     <div class="form">
@@ -714,10 +739,10 @@ function createHTML() {
       <label>Описание
         <textarea id="f-desc" maxlength="80" rows="2" placeholder="Пара слов о валюте"></textarea>
       </label>
-      <div class="trade-total"><span>Стартовый объём рынка</span><b>10 000 DROSS</b></div>
+      <div class="trade-total"><span>Стартовый объём рынка</span><b>${fmt(createCap)} DROSS</b></div>
       <div class="sub">Цена ${fmt(price)} DROSS · тираж 10 000 000 · все монеты достаются тебе</div>
       <label class="check"><input id="f-terms" type="checkbox">
-        Я принимаю <a href="/terms" target="_blank">условия</a>: мем-коины не имеют денежной стоимости</label>
+        Мне 18+ (или есть согласие родителей). Я принимаю <a href="/terms" target="_blank">условия</a>: мем-коины не имеют денежной стоимости</label>
       ${action}
     </div>
     <div class="note">${note} Мем-коины — внутриигровые предметы, не криптовалюта и не инвестиция.</div>`;

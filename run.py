@@ -1,6 +1,24 @@
 import asyncio
+import logging
+import os
 
 import uvicorn
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("meme")
+
+_sentry_dsn = os.getenv("SENTRY_DSN", "").strip()
+if _sentry_dsn:
+    try:
+        import sentry_sdk
+
+        sentry_sdk.init(dsn=_sentry_dsn, traces_sample_rate=0.0, send_default_pii=False)
+        logger.info("Sentry enabled")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Sentry disabled: %s", exc)
 
 from app import config, netfix
 
@@ -14,15 +32,15 @@ from app.pricing import price_loop
 
 async def main() -> None:
     await init_db()
-    print(f"[start] db: {config.DB_PATH}")
-    print(f"[start] web: {config.WEBAPP_URL}  (dev_mode={config.DEV_MODE})")
+    logger.info("db: %s", config.DB_PATH)
+    logger.info("web: %s (dev_mode=%s)", config.WEBAPP_URL, config.DEV_MODE)
 
     asyncio.create_task(price_loop())
     if config.BOT_TOKEN:
         asyncio.create_task(start_bot())
-        print("[start] bot polling enabled")
+        logger.info("bot polling enabled")
     else:
-        print("[start] BOT_TOKEN пустой — бот не запущен, только веб")
+        logger.warning("BOT_TOKEN пустой — бот не запущен, только веб")
 
     server = uvicorn.Server(
         uvicorn.Config(app, host=config.HOST, port=config.PORT, log_level="info", loop="asyncio")

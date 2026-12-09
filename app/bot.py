@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 from aiogram import Bot, Dispatcher, F
@@ -23,6 +24,8 @@ from . import config, withdrawals
 from .currency import balance_dross, ensure_user, finalize_draft
 from .db import get_db
 from .money import to_micro
+
+logger = logging.getLogger("meme.bot")
 
 dp = Dispatcher(storage=MemoryStorage())
 
@@ -176,6 +179,87 @@ async def cmd_privacy(message: Message) -> None:
         parse_mode="HTML",
         disable_web_page_preview=True,
     )
+
+
+def owner_only(message: Message) -> bool:
+    return message.from_user.id == config.OWNER_TG_ID
+
+
+@dp.message(Command("reports"))
+async def cmd_reports(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    async with get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT r.id, r.meme_id, r.reason, r.created_at, m.title, u.username"
+            " FROM reports r LEFT JOIN memes m ON m.id=r.meme_id"
+            " LEFT JOIN users u ON u.id=r.reporter_id"
+            " WHERE r.status='open' ORDER BY r.id DESC LIMIT 10"
+        )
+    if not rows:
+        await message.answer("Открытых жалоб нет.")
+        return
+    lines = [
+        f"#{r['id']} · {r['title'] or r['meme_id']} · @{r['username'] or '?'} · {r['reason']}"
+        for r in rows
+    ]
+    await message.answer(
+        "⚠️ <b>Жалобы</b>\n" + "\n".join(lines)
+        + "\n\nЗакрыть: /reportclose ID\nЗабанить: /ban TG_ID",
+        parse_mode="HTML",
+    )
+
+
+@dp.message(Command("reportclose"))
+async def cmd_reportclose(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.answer("Формат: /reportclose ID")
+        return
+    async with get_db() as db:
+        cursor = await db.execute(
+            "UPDATE reports SET status='closed' WHERE id=?", (int(parts[1]),)
+        )
+        await db.commit()
+    await message.answer("Жалоба закрыта." if cursor.rowcount else "Жалоба не найдена.")
+
+
+@dp.message(Command("ban"))
+async def cmd_ban(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.answer("Формат: /ban TG_ID")
+        return
+    tg_id = int(parts[1])
+    if tg_id == config.OWNER_TG_ID:
+        await message.answer("Владельца банить нельзя.")
+        return
+    async with get_db() as db:
+        cursor = await db.execute("UPDATE users SET banned=1 WHERE tg_id=?", (tg_id,))
+        await db.commit()
+    await message.answer("Забанен." if cursor.rowcount else "Пользователь не найден.")
+
+
+@dp.message(Command("unban"))
+async def cmd_unban(message: Message) -> None:
+    if not owner_only(message):
+        await message.answer("Только владелец")
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.answer("Формат: /unban TG_ID")
+        return
+    async with get_db() as db:
+        cursor = await db.execute("UPDATE users SET banned=0 WHERE tg_id=?", (int(parts[1]),))
+        await db.commit()
+    await message.answer("Разбанен." if cursor.rowcount else "Пользователь не найден.")
 
 
 @dp.message(Command("paysupport"))
@@ -447,6 +531,7 @@ async def on_successful_payment(message: Message) -> None:
             await message.answer("Этот платёж уже обработан.")
             return
         balance = await balance_dross(user.id)
+        logger.info("dross payment tg=%s amount=%s charge=%s", user.id, amount, charge_id)
         await message.answer(f"✅ +{amount} DROSS\nБаланс: {balance} DROSS")
         return
 
@@ -504,6 +589,7 @@ async def on_successful_payment(message: Message) -> None:
 
         if meme_id:
             await set_payment_status(charge_id, "done")
+            logger.info("currency created draft=%s charge=%s", draft_id, charge_id)
             await message.answer("✅ Валюта создана! Открой биржу — она уже на рынке.")
         else:
             refunded = await refund_charge(message.bot, user.id, charge_id)

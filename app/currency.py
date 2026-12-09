@@ -116,21 +116,3 @@ async def balance_dross(tg_id: int) -> float:
     return from_micro(rows[0]["balance"]) if rows else 0.0
 
 
-@money_operation
-async def credit_dross(tg_id: int, amount: int, username: str | None = None, first_name: str | None = None) -> float:
-    """Зачисляет DROSS пользователю по его Telegram id (создаёт, если ещё нет)."""
-    amount_micro = to_micro(amount)
-    async with get_db() as db:
-        rows = await db.execute_fetchall("SELECT * FROM users WHERE tg_id=?", (tg_id,))
-        if rows:
-            user_id = rows[0]["id"]
-            await db.execute("UPDATE users SET balance=balance+? WHERE id=?", (amount_micro, user_id))
-        else:
-            cursor = await db.execute(
-                "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
-                (tg_id, username, first_name or "Трейдер", to_micro(config.START_BALANCE) + amount_micro),
-            )
-            user_id = cursor.lastrowid
-        await db.commit()
-        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
-        return from_micro(rows[0]["balance"])

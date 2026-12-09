@@ -120,6 +120,20 @@ CREATE TABLE IF NOT EXISTS transfers (
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS deleted_users (
+    tg_id       INTEGER PRIMARY KEY,
+    deleted_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    reporter_id INTEGER NOT NULL,
+    meme_id     INTEGER NOT NULL,
+    reason      TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS star_payments (
     charge_id   TEXT PRIMARY KEY,
     tg_id       INTEGER NOT NULL,
@@ -272,6 +286,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE clickers ADD COLUMN day TEXT",
         "ALTER TABLE star_payments ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
         "ALTER TABLE users ADD COLUMN paid_balance INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             await db.execute(statement)

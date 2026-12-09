@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import time
 from datetime import date, timedelta
 from typing import Optional
 
 import aiosqlite
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -17,8 +18,16 @@ from . import auth, clicker, config, currency, payments, withdrawals
 from .bot import bot_state
 from .db import get_db
 from .money import MICRO, from_micro, money_operation, to_micro
+from .ratelimit import rate_limit
 
 app = FastAPI(title="Meme Exchange")
+logger = logging.getLogger("meme.api")
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request, exc):
+    logger.exception("Unhandled error on %s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Внутренняя ошибка"})
 
 _candle_cache: dict[tuple[int, str], tuple[float, list[dict]]] = {}
 CANDLE_TTL = 20
@@ -121,7 +130,16 @@ async def current_user(x_telegram_init_data: Optional[str] = Header(default=None
         raise HTTPException(status_code=401, detail="Открой приложение через Telegram")
 
     async with get_db() as db:
-        return await get_or_create_user(db, tg_id, username, first_name)
+        deleted = await db.execute_fetchall(
+            "SELECT 1 FROM deleted_users WHERE tg_id=?", (tg_id,)
+        )
+        if deleted:
+            raise HTTPException(status_code=403, detail="Аккаунт удалён")
+        user = await get_or_create_user(db, tg_id, username, first_name)
+        rows = await db.execute_fetchall("SELECT banned FROM users WHERE id=?", (user["id"],))
+        if rows and rows[0]["banned"]:
+            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
+        return user
 
 
 def meme_payload(row: dict, owned: int = 0) -> dict:
@@ -165,6 +183,15 @@ class CoinTransferIn(BaseModel):
     to: str = Field(min_length=1, max_length=64)
     meme_id: int
     amount: int = Field(gt=0, le=1_000_000_000)
+
+
+class ReportIn(BaseModel):
+    meme_id: int
+    reason: str = Field(min_length=3, max_length=200)
+
+
+class DeleteAccountIn(BaseModel):
+    confirm: bool = False
 
 
 class TopupIn(BaseModel):
@@ -221,6 +248,8 @@ async def me(user: dict = Depends(current_user)) -> dict:
         "claim_amount": claim_amount,
         "hype_cost": config.HYPE_COST,
         "currency_stars": config.CURRENCY_STARS,
+        "create_cap": config.CREATE_STARS_CAP,
+        "create_price": round(config.CREATE_STARS_CAP / config.CREATE_SUPPLY, 6),
         "dross_per_star": config.DROSS_PER_STAR,
         "withdraw_rate": config.WITHDRAW_RATE,
         "withdrawals_enabled": config.WITHDRAWALS_ENABLED,
@@ -235,6 +264,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/claim")
+@rate_limit("claim", 5)
 @money_operation
 async def claim(user: dict = Depends(current_user)) -> dict:
     today = date.today()
@@ -432,6 +462,7 @@ class UpgradeIn(BaseModel):
 
 
 @app.post("/api/clicker/upgrade")
+@rate_limit("upgrade", 20)
 @money_operation
 async def clicker_upgrade(data: UpgradeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -516,6 +547,7 @@ async def meme_icon(meme_id: int) -> Response:
 
 
 @app.post("/api/buy")
+@rate_limit("buy", 200)
 @money_operation
 async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -599,6 +631,7 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/sell")
+@rate_limit("sell", 200)
 @money_operation
 async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -695,6 +728,7 @@ class HypeIn(BaseModel):
 
 
 @app.post("/api/hype")
+@rate_limit("hype", 30)
 @money_operation
 async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -828,6 +862,7 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/wallet/topup")
+@rate_limit("topup", 10)
 async def wallet_topup(data: TopupIn, user: dict = Depends(current_user)) -> dict:
     if not data.terms:
         raise HTTPException(status_code=400, detail="Сначала прими условия использования")
@@ -841,6 +876,7 @@ async def wallet_topup(data: TopupIn, user: dict = Depends(current_user)) -> dic
 
 
 @app.post("/api/wallet/transfer")
+@rate_limit("transfer", 30)
 @money_operation
 async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) -> dict:
     amount = round(float(data.amount), 6)
@@ -888,6 +924,7 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
 
 
 @app.post("/api/wallet/transfer-coin")
+@rate_limit("transfer_coin", 30)
 @money_operation
 async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -947,6 +984,60 @@ async def wallet_transfer_coin(data: CoinTransferIn, user: dict = Depends(curren
     return {"ok": True, "to": recipient.get("username") or recipient.get("first_name")}
 
 
+@app.post("/api/report")
+@rate_limit("report", 5)
+async def report_meme(data: ReportIn, user: dict = Depends(current_user)) -> dict:
+    reason = data.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=400, detail="Опиши причину жалобы")
+    async with get_db() as db:
+        memes = await db.execute_fetchall("SELECT id FROM memes WHERE id=?", (data.meme_id,))
+        if not memes:
+            raise HTTPException(status_code=404, detail="Валюта не найдена")
+        cursor = await db.execute(
+            "INSERT INTO reports(reporter_id, meme_id, reason)"
+            " SELECT ?,?,? WHERE NOT EXISTS ("
+            "  SELECT 1 FROM reports WHERE reporter_id=? AND meme_id=?"
+            "  AND created_at > datetime('now','-1 day'))",
+            (user["id"], data.meme_id, reason, user["id"], data.meme_id),
+        )
+        await db.commit()
+    if cursor.rowcount != 1:
+        raise HTTPException(status_code=400, detail="Ты уже жаловался на эту валюту сегодня")
+    return {"ok": True}
+
+
+@app.post("/api/account/delete")
+@money_operation
+async def delete_account(data: DeleteAccountIn, user: dict = Depends(current_user)) -> dict:
+    if not data.confirm:
+        raise HTTPException(status_code=400, detail="Нужно подтверждение удаления")
+    async with get_db() as db:
+        pending = await db.execute_fetchall(
+            "SELECT 1 FROM withdrawals WHERE user_id=? AND status='pending'", (user["id"],)
+        )
+        if pending:
+            raise HTTPException(status_code=400, detail="Сначала дождись решения по выводу")
+        for table, column in (
+            ("holdings", "user_id"),
+            ("clickers", "user_id"),
+            ("trades", "user_id"),
+            ("withdrawals", "user_id"),
+            ("purchases", "user_id"),
+            ("currency_drafts", "user_id"),
+            ("reports", "reporter_id"),
+        ):
+            await db.execute(f"DELETE FROM {table} WHERE {column}=?", (user["id"],))
+        await db.execute(
+            "DELETE FROM transfers WHERE from_user=? OR to_user=?", (user["id"], user["id"])
+        )
+        await db.execute("UPDATE memes SET creator_id=NULL WHERE creator_id=?", (user["id"],))
+        await db.execute("INSERT OR IGNORE INTO deleted_users(tg_id) VALUES(?)", (user["tg_id"],))
+        await db.execute("DELETE FROM users WHERE id=?", (user["id"],))
+        await db.commit()
+    return {"ok": True}
+
+
 @app.get("/api/leaderboard")
 async def leaderboard(user: dict = Depends(current_user)) -> dict:
     async with get_db() as db:
@@ -1004,6 +1095,7 @@ async def cosmetics_buy(data: dict, user: dict = Depends(current_user)) -> dict:
 
 
 @app.post("/api/currency/draft")
+@rate_limit("draft", 10)
 async def currency_draft(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     if not data.terms:
         raise HTTPException(status_code=400, detail="Сначала прими условия использования")
@@ -1079,6 +1171,7 @@ async def currency_draft_status(draft_id: int, user: dict = Depends(current_user
 
 
 @app.post("/api/currency/create-free")
+@rate_limit("create", 10)
 @money_operation
 async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)) -> dict:
     if user["tg_id"] != config.OWNER_TG_ID:
@@ -1118,6 +1211,7 @@ async def currency_create_free(data: DraftIn, user: dict = Depends(current_user)
 
 
 @app.post("/api/withdraw")
+@rate_limit("withdraw", 3)
 @money_operation
 async def withdraw_dross(data: WithdrawIn, user: dict = Depends(current_user)) -> dict:
     if not config.WITHDRAWALS_ENABLED:
@@ -1164,7 +1258,9 @@ async def health() -> dict:
 
 
 @app.get("/api/status")
-async def status() -> dict:
+async def status(user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
     return {
         "started": bool(bot_state.get("started")),
         "polling": bool(bot_state.get("polling")),
@@ -1175,5 +1271,7 @@ async def status() -> dict:
 
 
 @app.get("/api/db")
-async def db_info() -> dict:
+async def db_info(user: dict = Depends(current_user)) -> dict:
+    if user["tg_id"] != config.OWNER_TG_ID:
+        raise HTTPException(status_code=403, detail="Только для владельца")
     return {"backend": "turso" if config.TURSO_URL else "sqlite"}

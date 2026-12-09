@@ -1,6 +1,11 @@
 import asyncio
+import hashlib
+import hmac
+import json
 import os
 import tempfile
+import time
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -120,14 +125,6 @@ def test_dross_payment_credited_exactly_once():
     run(scenario())
 
 
-def test_credit_dross_uses_micro():
-    async def scenario():
-        balance = await currency.credit_dross(888, 5000)
-        assert balance == 6000.0
-
-    run(scenario())
-
-
 def test_pump_and_dump_exploit_is_closed():
     async def scenario():
         user = await make_user(balance_dross=1000)
@@ -155,7 +152,12 @@ def test_pump_and_dump_exploit_is_closed():
 
         await api.sell(api.TradeIn(meme_id=meme_id, amount=9_999_900), user)
         final = await get_balance(user["id"])
-        assert final < 12_000  # до фикса было ~22 000
+        assert final < 8_000  # до фикса было ~22 000
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT paid_balance FROM users WHERE id=?", (user["id"],)
+            )
+        assert rows[0]["paid_balance"] == 0  # выводить нечего, paid не вырос
 
     run(scenario())
 
@@ -249,5 +251,86 @@ def test_concurrent_transfer_only_one_wins():
         )
         errors = [r for r in results if isinstance(r, HTTPException)]
         assert len(errors) == 1
+
+    run(scenario())
+
+
+def test_creation_price_matches_cap():
+    async def scenario():
+        user = await make_user()
+        async with dbmod.get_db() as db:
+            cursor = await db.execute(
+                "INSERT INTO currency_drafts(user_id, ticker, title, emoji, deposit)"
+                " VALUES(?,?,?,?,?)",
+                (user["id"], "CAP1", "Cap", "🪙", api.config.CREATE_STARS_CAP),
+            )
+            draft_id = cursor.lastrowid
+            await db.commit()
+        meme_id = await currency.finalize_draft(draft_id)
+        assert meme_id
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT price, supply, circulating FROM memes WHERE id=?", (meme_id,)
+            )
+            holding = await db.execute_fetchall(
+                "SELECT amount FROM holdings WHERE user_id=? AND meme_id=?",
+                (user["id"], meme_id),
+            )
+        row = rows[0]
+        assert abs(row["price"] - api.config.CREATE_STARS_CAP / api.config.CREATE_SUPPLY) < 1e-9
+        assert row["supply"] == api.config.CREATE_SUPPLY
+        assert row["circulating"] == api.config.CREATE_SUPPLY
+        assert holding[0]["amount"] == api.config.CREATE_SUPPLY
+
+    run(scenario())
+
+
+def signed_init(tg_id: int = 1) -> str:
+    pairs = {
+        "auth_date": str(int(time.time())),
+        "query_id": "AAE",
+        "user": json.dumps({"id": tg_id, "first_name": "Tester", "username": "tester"}),
+    }
+    check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    secret = hmac.new(b"WebAppData", b"000:invalid", hashlib.sha256).digest()
+    pairs["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urllib.parse.urlencode(pairs)
+
+
+def test_report_deduplicates():
+    async def scenario():
+        user = await make_user()
+        await api.report_meme(api.ReportIn(meme_id=1, reason="спам"), user)
+        with pytest.raises(HTTPException) as exc:
+            await api.report_meme(api.ReportIn(meme_id=1, reason="спам"), user)
+        assert exc.value.status_code == 400
+
+    run(scenario())
+
+
+def test_account_delete_blocks_relogin():
+    async def scenario():
+        user = await make_user()
+        await api.delete_account(api.DeleteAccountIn(confirm=True), user)
+        async with dbmod.get_db() as db:
+            gone = await db.execute_fetchall("SELECT 1 FROM users WHERE id=?", (user["id"],))
+            tomb = await db.execute_fetchall("SELECT 1 FROM deleted_users WHERE tg_id=?", (1,))
+        assert not gone and tomb
+        with pytest.raises(HTTPException) as exc:
+            await api.current_user(signed_init())
+        assert exc.value.status_code == 403
+
+    run(scenario())
+
+
+def test_banned_user_blocked():
+    async def scenario():
+        user = await make_user()
+        async with dbmod.get_db() as db:
+            await db.execute("UPDATE users SET banned=1 WHERE id=?", (user["id"],))
+            await db.commit()
+        with pytest.raises(HTTPException) as exc:
+            await api.current_user(signed_init())
+        assert exc.value.status_code == 403
 
     run(scenario())

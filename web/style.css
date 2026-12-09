@@ -384,3 +384,12 @@ main {
 }
 .legal a { color: var(--dim); }
 .note a { color: var(--green-dim); }
+
+.report-link {
+  display: block; margin: 14px auto 0; padding: 6px;
+  background: none; border: none; color: var(--dim); font: inherit; font-size: 11px; cursor: pointer;
+}
+.danger-link {
+  background: none; border: 1px solid #5a2020; color: #d98c8c;
+  border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 11px; cursor: pointer;
+}

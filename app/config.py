@@ -34,7 +34,7 @@ CLICK_MAX_PER_MINUTE = int(os.getenv("CLICK_MAX_PER_MINUTE", "200"))
 CLICK_MAX_PER_DAY = int(os.getenv("CLICK_MAX_PER_DAY", "10000"))
 
 # Создание своей валюты
-CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "250"))
+CURRENCY_STARS = int(os.getenv("CURRENCY_STARS", "99"))
 _owner_tg_id = os.getenv("OWNER_TG_ID", "").strip()
 if not _owner_tg_id:
     raise RuntimeError("OWNER_TG_ID не задан в окружении")
@@ -54,6 +54,6 @@ WITHDRAWALS_ENABLED = os.getenv("WITHDRAWALS_ENABLED", "0") == "1"
 SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "@MaxT3r1").strip()
 WITHDRAW_FEE = float(os.getenv("WITHDRAW_FEE", "0"))
 CREATE_SUPPLY = int(os.getenv("CREATE_SUPPLY", "10000000"))
-CREATE_STARS_CAP = int(os.getenv("CREATE_STARS_CAP", "10000"))
+CREATE_STARS_CAP = int(os.getenv("CREATE_STARS_CAP", "20000"))
 
 WEB_DIR = BASE_DIR / "web"

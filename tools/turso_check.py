@@ -1,0 +1,76 @@
+import asyncio
+import json
+import os
+import time
+
+from app import bot as botmod, currency, db as dbmod
+
+TEST_TG = 999999999
+
+
+async def table_names(db):
+    rows = await db.execute_fetchall(
+        "SELECT name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name"
+    )
+    return [row["name"] for row in rows]
+
+
+async def main() -> None:
+    await dbmod.init_db()
+
+    async with dbmod.get_db() as db:
+        names = await table_names(db)
+        required = {
+            "users",
+            "star_payments",
+            "reports",
+            "deleted_users",
+            "star_payment_dross",
+            "migrate_micro_v1",
+        }
+        missing = required - set(names)
+        if missing:
+            raise RuntimeError(f"missing schema objects: {sorted(missing)}")
+        cols = await db.execute_fetchall("PRAGMA table_info(users)")
+        user_cols = {row["name"] for row in cols}
+        if "paid_balance" not in user_cols:
+            raise RuntimeError("users.paid_balance missing")
+
+    await currency.ensure_user(TEST_TG, "turso_check", "Check")
+    async with dbmod.get_db() as db:
+        await db.execute(
+            "UPDATE users SET balance=0, paid_balance=0 WHERE tg_id=?", (TEST_TG,)
+        )
+        await db.commit()
+    charge = f"turso-check-{int(time.time())}"
+    amount = 1_000_000  # 1 DROSS в микро
+
+    first = await botmod.remember_payment(charge, TEST_TG, "dross", amount)
+    second = await botmod.remember_payment(charge, TEST_TG, "dross", amount)
+
+    async with dbmod.get_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT balance, paid_balance FROM users WHERE tg_id=?", (TEST_TG,)
+        )
+        await db.execute("DELETE FROM star_payments WHERE charge_id=?", (charge,))
+        await db.execute("DELETE FROM users WHERE tg_id=?", (TEST_TG,))
+        await db.commit()
+
+    balance, paid = rows[0]["balance"], rows[0]["paid_balance"]
+    result = {
+        "schema_ok": True,
+        "first_insert": first,
+        "duplicate_insert": second,
+        "balance_micro": balance,
+        "paid_micro": paid,
+    }
+    print(json.dumps(result, ensure_ascii=False))
+    if not first or second:
+        raise RuntimeError("payment idempotency failed")
+    if balance != amount or paid != amount:
+        raise RuntimeError("dross trigger did not credit balance/paid once")
+    print("TURSO CHECK OK")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
