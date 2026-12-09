@@ -1,6 +1,7 @@
 import asyncio
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -21,6 +22,12 @@ async def main() -> None:
     async with get_db() as db:
         rows = await db.execute_fetchall("SELECT id FROM users WHERE tg_id=?", (owner,))
         if rows:
+            user_id = rows[0]["id"]
+            # Отключаем пассивный доход, чтобы баланс не рос сам.
+            await db.execute(
+                "UPDATE clickers SET auto=0, last_tick=? WHERE user_id=?",
+                (int(time.time()), user_id),
+            )
             await db.execute(
                 "UPDATE users SET balance=?, paid_balance=0 WHERE tg_id=?",
                 (micro, owner),
