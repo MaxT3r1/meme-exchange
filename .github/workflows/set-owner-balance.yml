@@ -13,7 +13,8 @@ jobs:
       BOT_TOKEN: "000:invalid"
       DEV_MODE: "0"
       SEED_MEMES: "0"
-      OWNER_BALANCE_DROSS: "10000"
+      OWNER_BALANCE_DROSS: "20000"
+      OWNER_PAID_DROSS: "20000"
       CONFIRM_SET_BALANCE: "YES"
     steps:
       - uses: actions/checkout@v4

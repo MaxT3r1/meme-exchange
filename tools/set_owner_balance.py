@@ -16,7 +16,9 @@ async def main() -> None:
 
     owner = int(os.environ["OWNER_TG_ID"])
     amount = int(os.getenv("OWNER_BALANCE_DROSS", "10000"))
+    paid_amount = int(os.getenv("OWNER_PAID_DROSS", "0"))
     micro = to_micro(amount)
+    paid_micro = to_micro(paid_amount)
 
     await init_db()
     async with get_db() as db:
@@ -29,14 +31,14 @@ async def main() -> None:
                 (int(time.time()), user_id),
             )
             await db.execute(
-                "UPDATE users SET balance=?, paid_balance=0 WHERE tg_id=?",
-                (micro, owner),
+                "UPDATE users SET balance=?, paid_balance=? WHERE tg_id=?",
+                (micro, paid_micro, owner),
             )
         else:
             await db.execute(
                 "INSERT INTO users(tg_id, first_name, balance, paid_balance)"
-                " VALUES(?,?,?,0)",
-                (owner, "Владелец", micro),
+                " VALUES(?,?,?,?)",
+                (owner, "Владелец", micro, paid_micro),
             )
         await db.commit()
         rows = await db.execute_fetchall(

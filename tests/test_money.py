@@ -21,7 +21,7 @@ os.environ["SEED_MEMES"] = "0"
 os.environ["TURSO_URL"] = ""
 os.environ["TURSO_TOKEN"] = ""
 
-from app import api, bot as botmod, currency, db as dbmod  # noqa: E402
+from app import api, bot as botmod, currency, db as dbmod, pricing  # noqa: E402
 from app.money import MICRO, to_micro  # noqa: E402
 
 
@@ -760,6 +760,32 @@ def test_buy_adds_liquidity_for_sells():
                 "SELECT liquidity FROM memes WHERE id=?", (meme_id,)
             )
         assert rows[0]["liquidity"] < first
+
+    run(scenario())
+
+
+def test_price_tick_does_not_drift_amm_price():
+    async def scenario():
+        await make_user()
+        async with dbmod.get_db() as db:
+            before = dict(
+                (
+                    await db.execute_fetchall(
+                        "SELECT price, liquidity, reserve_coins FROM memes WHERE slug='test'"
+                    )
+                )[0]
+            )
+        await pricing.price_tick()
+        async with dbmod.get_db() as db:
+            after = dict(
+                (
+                    await db.execute_fetchall(
+                        "SELECT price, liquidity, reserve_coins FROM memes WHERE slug='test'"
+                    )
+                )[0]
+            )
+        assert after["price"] == before["price"]
+        assert abs(after["price"] - after["liquidity"] / after["reserve_coins"]) < 1e-9
 
     run(scenario())
 

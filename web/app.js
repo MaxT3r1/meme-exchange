@@ -577,6 +577,7 @@ function detailHTML(d) {
       <div><span>Объём рынка</span><b>${fmt(d.market_cap)}</b></div>
       <div><span>В обороте</span><b>${fmt(d.circulating)}</b></div>
       <div><span>У тебя</span><b>${d.owned} шт</b></div>
+      <div><span>В пуле</span><b>${fmt(d.reserve || 0)} шт</b></div>
       <div><span>В вестинге</span><b>${fmt(d.locked || 0)} шт</b></div>
       <div><span>Хайп</span><b>🔥 ${d.hype}</b></div>
     </div>
