@@ -704,13 +704,6 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
         fee_micro = to_micro(fee)
         revenue_micro = to_micro(revenue)
 
-        available = float(meme.get("liquidity") or 0)
-        if gross > available + 1e-9:
-            raise HTTPException(
-                status_code=400,
-                detail="Недостаточно ликвидности для такого объёма — продай меньше",
-            )
-
         left = holding["amount"] - data.amount
 
         if left == 0:
