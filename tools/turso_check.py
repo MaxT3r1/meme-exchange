@@ -41,6 +41,7 @@ async def main() -> None:
             "users": {"paid_balance", "banned"},
             "memes": {"hidden"},
             "reports": {"status"},
+            "cosmetics": {"price_dross"},
         }.items():
             cols = await db.execute_fetchall(f"PRAGMA table_info({table})")
             names = {row["name"] for row in cols}
