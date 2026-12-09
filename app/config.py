@@ -39,10 +39,14 @@ _owner_tg_id = os.getenv("OWNER_TG_ID", "").strip()
 if not _owner_tg_id:
     raise RuntimeError("OWNER_TG_ID не задан в окружении")
 OWNER_TG_ID = int(_owner_tg_id)
-SEED_MEMES = os.getenv("SEED_MEMES", "0") == "1"
+SEED_MEMES = os.getenv("SEED_MEMES", "1") == "1"
 DROSS_PER_STAR = int(os.getenv("DROSS_PER_STAR", "100"))
 WITHDRAW_RATE = int(os.getenv("WITHDRAW_RATE", "150"))
 SELL_FEE = float(os.getenv("SELL_FEE", "0.002"))
+# Влияние сделки на цену: amount / (amount + TRADE_DEPTH), не больше MAX_TRADE_IMPACT.
+# Так крупный дамп роняет цену почти в ноль, а мелкие покупки не пампят рынок.
+TRADE_DEPTH = int(os.getenv("TRADE_DEPTH", "10000"))
+MAX_TRADE_IMPACT = float(os.getenv("MAX_TRADE_IMPACT", "0.9"))
 WITHDRAW_MIN_STARS = int(os.getenv("WITHDRAW_MIN_STARS", "100"))
 # Вывод DROSS в звёзды отключён по умолчанию: Telegram не поддерживает
 # прямые выплаты Stars пользователям, а конвертация в деньги повышает риск бана.

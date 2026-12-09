@@ -26,17 +26,22 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def fresh_db():
-    if TEST_DB.exists():
-        TEST_DB.unlink()
+    for suffix in ("", "-wal", "-shm"):
+        path = Path(str(TEST_DB) + suffix)
+        if path.exists():
+            path.unlink()
     run(dbmod.init_db())
     yield
 
 
-async def make_user(tg_id: int = 1, balance_dross: float = 1_000_000) -> dict:
+async def make_user(
+    tg_id: int = 1, balance_dross: float = 1_000_000, paid_dross: float = 0
+) -> dict:
     async with dbmod.get_db() as db:
         await db.execute(
-            "INSERT INTO users(tg_id, username, first_name, balance) VALUES(?,?,?,?)",
-            (tg_id, "tester", "Tester", to_micro(balance_dross)),
+            "INSERT INTO users(tg_id, username, first_name, balance, paid_balance)"
+            " VALUES(?,?,?,?,?)",
+            (tg_id, "tester", "Tester", to_micro(balance_dross), to_micro(paid_dross)),
         )
         await db.execute(
             "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price, price,"
@@ -106,6 +111,11 @@ def test_dross_payment_credited_exactly_once():
         assert await botmod.remember_payment("charge-1", 777, "dross", amount) is True
         assert await botmod.remember_payment("charge-1", 777, "dross", amount) is False
         assert await currency.balance_dross(777) == 2000.0
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT paid_balance FROM users WHERE tg_id=?", (777,)
+            )
+        assert rows[0]["paid_balance"] == amount
 
     run(scenario())
 
@@ -114,5 +124,130 @@ def test_credit_dross_uses_micro():
     async def scenario():
         balance = await currency.credit_dross(888, 5000)
         assert balance == 6000.0
+
+    run(scenario())
+
+
+def test_pump_and_dump_exploit_is_closed():
+    async def scenario():
+        user = await make_user(balance_dross=1000)
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "INSERT INTO memes(slug, title, emoji, theme, rarity, base_price, price,"
+                " prev_price, supply, circulating) VALUES('pump','Pump','🪙','memes',"
+                "'common',0.001,0.001,0.001,10000000,10000000)"
+            )
+            await db.execute(
+                "INSERT INTO holdings(user_id, meme_id, amount, avg_price)"
+                " VALUES(?, (SELECT id FROM memes WHERE slug='pump'), ?, 0.001)",
+                (user["id"], 10_000_000),
+            )
+            await db.commit()
+
+        meme_id = 2
+        await api.sell(api.TradeIn(meme_id=meme_id, amount=100), user)
+        for _ in range(100):
+            await api.buy(api.TradeIn(meme_id=meme_id, amount=1), user)
+
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall("SELECT price FROM memes WHERE id=?", (meme_id,))
+        assert rows[0]["price"] < 0.0011  # мелкие покупки больше не пампят
+
+        await api.sell(api.TradeIn(meme_id=meme_id, amount=9_999_900), user)
+        final = await get_balance(user["id"])
+        assert final < 12_000  # до фикса было ~22 000
+
+    run(scenario())
+
+
+def test_concurrent_sell_only_one_wins():
+    async def scenario():
+        user = await make_user()
+        await api.buy(api.TradeIn(meme_id=1, amount=5), user)
+        results = await asyncio.gather(
+            api.sell(api.TradeIn(meme_id=1, amount=5), user),
+            api.sell(api.TradeIn(meme_id=1, amount=5), user),
+            return_exceptions=True,
+        )
+        errors = [r for r in results if isinstance(r, HTTPException)]
+        assert len(errors) == 1
+
+    run(scenario())
+
+
+def test_seed_memes_creates_market():
+    async def scenario():
+        config_seed = api.config.SEED_MEMES
+        api.config.SEED_MEMES = True
+        try:
+            await dbmod.init_db()
+            async with dbmod.get_db() as db:
+                rows = await db.execute_fetchall("SELECT COUNT(*) AS n FROM memes")
+            assert rows[0]["n"] >= len(dbmod.SEED_MEMES)
+        finally:
+            api.config.SEED_MEMES = config_seed
+
+    run(scenario())
+
+
+def test_withdraw_works_when_enabled():
+    async def scenario():
+        user = await make_user(balance_dross=20_000, paid_dross=20_000)
+        enabled = api.config.WITHDRAWALS_ENABLED
+        api.config.WITHDRAWALS_ENABLED = True
+        try:
+            result = await api.withdraw_dross(api.WithdrawIn(stars=100), user)
+            assert result["ok"] is True
+            assert result["dross"] == 15_000
+        finally:
+            api.config.WITHDRAWALS_ENABLED = enabled
+
+    run(scenario())
+
+
+def test_withdraw_earned_only_rejected():
+    async def scenario():
+        user = await make_user(balance_dross=20_000, paid_dross=0)
+        enabled = api.config.WITHDRAWALS_ENABLED
+        api.config.WITHDRAWALS_ENABLED = True
+        try:
+            with pytest.raises(HTTPException) as exc:
+                await api.withdraw_dross(api.WithdrawIn(stars=100), user)
+            assert exc.value.status_code == 400
+        finally:
+            api.config.WITHDRAWALS_ENABLED = enabled
+
+    run(scenario())
+
+
+def test_paid_balance_spent_before_earned():
+    async def scenario():
+        user = await make_user(balance_dross=2000, paid_dross=1000)
+        await api.buy(api.TradeIn(meme_id=1, amount=10), user)
+        async with dbmod.get_db() as db:
+            rows = await db.execute_fetchall(
+                "SELECT balance, paid_balance FROM users WHERE id=?", (user["id"],)
+            )
+        assert rows[0]["paid_balance"] == 0
+        assert rows[0]["balance"] < to_micro(1000)
+
+    run(scenario())
+
+
+def test_concurrent_transfer_only_one_wins():
+    async def scenario():
+        user = await make_user(balance_dross=100)
+        async with dbmod.get_db() as db:
+            await db.execute(
+                "INSERT INTO users(tg_id, username, first_name, balance) VALUES(2,'friend','Friend',0)"
+            )
+            await db.commit()
+        results = await asyncio.gather(
+            api.wallet_transfer(api.TransferIn(to="2", amount=100), user),
+            api.wallet_transfer(api.TransferIn(to="2", amount=100), user),
+            return_exceptions=True,
+        )
+        errors = [r for r in results if isinstance(r, HTTPException)]
+        assert len(errors) == 1
 
     run(scenario())

@@ -40,6 +40,7 @@ let withdrawalsEnabled = false;
 let supportContact = '@MaxT3r1';
 let sellFee = 0.002;
 let withdrawMin = 100;
+let paidBalance = 0;
 let withdrawFee = 0.02;
 let unlimited = false;
 let createIconData = '';
@@ -101,6 +102,7 @@ async function loadMe() {
   supportContact = me.support_contact || '@MaxT3r1';
   sellFee = me.sell_fee ?? 0.002;
   withdrawMin = me.withdraw_min_stars || 100;
+  paidBalance = me.paid_balance || 0;
   withdrawFee = me.withdraw_fee ?? 0.02;
   unlimited = !!me.unlimited;
   clickReward = me.click_reward || 0.001;
@@ -350,7 +352,7 @@ function withdrawHTML(d) {
         <input id="w-stars" type="number" min="${withdrawMin}" value="${withdrawMin}" oninput="updateWithdrawHint()">
       </label>
       <div class="trade-total"><span>Спишется</span><b id="w-total">—</b></div>
-      <div class="sub" id="w-hint">Заявка уйдёт владельцу, он выплатит звёзды вручную.</div>
+      <div class="sub" id="w-hint">Доступно к выводу: ${fmt(d.paid_balance)} DROSS — только купленные за звёзды. Заявку выплачивает владелец вручную.</div>
       <button class="claim" id="withdraw-btn" onclick="submitWithdraw()">Вывести</button>
     </div>
     ${rows ? `<div class="board">${rows}</div>` : ''}`;
@@ -363,6 +365,8 @@ function updateWithdrawHint() {
   const stars = Math.max(0, parseInt(input.value, 10) || 0);
   const total = Math.ceil(stars * withdrawRate * (1 + withdrawFee));
   totalEl.textContent = `${fmt(total)} DROSS`;
+  const btn = document.getElementById('withdraw-btn');
+  if (btn) btn.disabled = total > paidBalance;
 }
 
 async function submitWithdraw() {

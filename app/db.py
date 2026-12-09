@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     username    TEXT,
     first_name  TEXT,
     balance     INTEGER NOT NULL DEFAULT 0,
+    paid_balance INTEGER NOT NULL DEFAULT 0,
     streak      INTEGER NOT NULL DEFAULT 0,
     last_claim  TEXT,
     xp          INTEGER NOT NULL DEFAULT 0,
@@ -270,6 +271,7 @@ async def _prepare(db) -> None:
         "ALTER TABLE clickers ADD COLUMN clicks_today INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE clickers ADD COLUMN day TEXT",
         "ALTER TABLE star_payments ADD COLUMN status TEXT NOT NULL DEFAULT 'done'",
+        "ALTER TABLE users ADD COLUMN paid_balance INTEGER NOT NULL DEFAULT 0",
     ):
         try:
             await db.execute(statement)
@@ -295,10 +297,12 @@ async def _prepare(db) -> None:
 
     # Зачисление DROSS за Stars одним INSERT: отметка платежа и баланс
     # обновляются в одной транзакции, поэтому повторная доставка не удвоит сумму.
+    await db.execute("DROP TRIGGER IF EXISTS star_payment_dross")
     await db.execute(
         "CREATE TRIGGER IF NOT EXISTS star_payment_dross AFTER INSERT ON star_payments"
-        " WHEN NEW.kind='dross' BEGIN"
-        " UPDATE users SET balance = balance + NEW.amount WHERE tg_id = NEW.tg_id;"
+        " WHEN NEW.kind='dross' AND NEW.status='done' BEGIN"
+        " UPDATE users SET balance = balance + NEW.amount,"
+        " paid_balance = paid_balance + NEW.amount WHERE tg_id = NEW.tg_id;"
         " END"
     )
 

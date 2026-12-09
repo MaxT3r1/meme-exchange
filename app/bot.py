@@ -51,19 +51,13 @@ async def remember_payment(
 ) -> bool:
     """Возвращает False, если этот платёж уже был обработан."""
     async with get_db() as db:
-        try:
-            await db.execute(
-                "INSERT INTO star_payments(charge_id, tg_id, kind, amount, status)"
-                " VALUES(?,?,?,?,?)",
-                (charge_id, tg_id, kind, amount, status),
-            )
-        except Exception as exc:  # noqa: BLE001
-            text = str(exc).lower()
-            if "unique" in text or "constraint" in text:
-                return False
-            raise
+        cursor = await db.execute(
+            "INSERT INTO star_payments(charge_id, tg_id, kind, amount, status)"
+            " VALUES(?,?,?,?,?) ON CONFLICT(charge_id) DO NOTHING",
+            (charge_id, tg_id, kind, amount, status),
+        )
         await db.commit()
-    return True
+    return cursor.rowcount == 1
 
 
 async def payment_info(charge_id: str) -> dict | None:

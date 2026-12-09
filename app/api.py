@@ -212,6 +212,7 @@ async def me(user: dict = Depends(current_user)) -> dict:
     return {
         "first_name": user["first_name"],
         "balance": from_micro(user["balance"]),
+        "paid_balance": from_micro(user.get("paid_balance", 0)),
         "streak": user["streak"],
         "level": level_for(user["xp"]),
         "xp": user["xp"],
@@ -448,8 +449,10 @@ async def clicker_upgrade(data: UpgradeIn, user: dict = Depends(current_user)) -
             if balance < cost_micro:
                 raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
             cursor = await db.execute(
-                "UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
-                (cost_micro, user["id"], cost_micro),
+                "UPDATE users SET balance=balance-?,"
+                " paid_balance=paid_balance-MIN(paid_balance, ?)"
+                " WHERE id=? AND balance>=?",
+                (cost_micro, cost_micro, user["id"], cost_micro),
             )
             if cursor.rowcount != 1:
                 raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
@@ -470,8 +473,10 @@ async def clicker_upgrade(data: UpgradeIn, user: dict = Depends(current_user)) -
             if balance < cost_micro:
                 raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
             cursor = await db.execute(
-                "UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
-                (cost_micro, user["id"], cost_micro),
+                "UPDATE users SET balance=balance-?,"
+                " paid_balance=paid_balance-MIN(paid_balance, ?)"
+                " WHERE id=? AND balance>=?",
+                (cost_micro, cost_micro, user["id"], cost_micro),
             )
             if cursor.rowcount != 1:
                 raise HTTPException(status_code=400, detail=f"Нужно {cost} DROSS")
@@ -527,7 +532,10 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             raise HTTPException(status_code=400, detail="Тираж закончился")
 
         old_price = meme["price"]
-        impact = min(0.01 * data.amount, 0.15)
+        impact = min(
+            data.amount / (data.amount + config.TRADE_DEPTH),
+            config.MAX_TRADE_IMPACT,
+        )
         new_price = min(
             old_price * (1 + impact),
             meme["base_price"] * config.MAX_PRICE_MULT,
@@ -540,8 +548,10 @@ async def buy(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 10, u["id"]))
         else:
             cursor = await db.execute(
-                "UPDATE users SET balance=balance-?, xp=xp+? WHERE id=? AND balance>=?",
-                (cost_micro, data.amount * 10, u["id"], cost_micro),
+                "UPDATE users SET balance=balance-?,"
+                " paid_balance=paid_balance-MIN(paid_balance, ?), xp=xp+?"
+                " WHERE id=? AND balance>=?",
+                (cost_micro, cost_micro, data.amount * 10, u["id"], cost_micro),
             )
             if cursor.rowcount != 1:
                 raise HTTPException(status_code=400, detail="Не хватает DROSS")
@@ -607,7 +617,10 @@ async def sell(data: TradeIn, user: dict = Depends(current_user)) -> dict:
             raise HTTPException(status_code=400, detail="Недостаточно мемов")
 
         old_price = meme["price"]
-        impact = min(0.01 * data.amount, 0.15)
+        impact = min(
+            data.amount / (data.amount + config.TRADE_DEPTH),
+            config.MAX_TRADE_IMPACT,
+        )
         new_price = max(old_price * (1 - impact), config.MIN_PRICE)
         fill = (old_price + new_price) / 2
         gross = fill * data.amount
@@ -703,8 +716,10 @@ async def hype(data: HypeIn, user: dict = Depends(current_user)) -> dict:
             await db.execute("UPDATE users SET xp=xp+? WHERE id=?", (data.amount * 5, u["id"]))
         else:
             cursor = await db.execute(
-                "UPDATE users SET balance=balance-?, xp=xp+? WHERE id=? AND balance>=?",
-                (cost_micro, data.amount * 5, u["id"], cost_micro),
+                "UPDATE users SET balance=balance-?,"
+                " paid_balance=paid_balance-MIN(paid_balance, ?), xp=xp+?"
+                " WHERE id=? AND balance>=?",
+                (cost_micro, cost_micro, data.amount * 5, u["id"], cost_micro),
             )
             if cursor.rowcount != 1:
                 raise HTTPException(status_code=400, detail="Не хватает DROSS на хайп")
@@ -761,7 +776,9 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
             "FROM holdings h JOIN memes m ON m.id = h.meme_id WHERE h.user_id=? ORDER BY m.theme",
             (user["id"],),
         )
-        values = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user["id"],))
+        values = await db.execute_fetchall(
+            "SELECT balance, paid_balance FROM users WHERE id=?", (user["id"],)
+        )
         transfers = await db.execute_fetchall(
             "SELECT t.*, uf.username AS from_name, ut.username AS to_name, m.title AS meme_title "
             "FROM transfers t "
@@ -800,6 +817,7 @@ async def portfolio(user: dict = Depends(current_user)) -> dict:
         "items": items,
         "user_id": user["id"],
         "balance": balance,
+        "paid_balance": from_micro(values[0]["paid_balance"]),
         "total_value": round(total_value, 6),
         "invested": round(invested, 6),
         "profit": round(total_value - invested, 6),
@@ -833,8 +851,10 @@ async def wallet_transfer(data: TransferIn, user: dict = Depends(current_user)) 
     async with get_db() as db:
         recipient = await find_recipient(db, data.to, user["id"])
         cursor = await db.execute(
-            "UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
-            (amount_micro, user["id"], amount_micro),
+            "UPDATE users SET balance=balance-?,"
+            " paid_balance=paid_balance-MIN(paid_balance, ?)"
+            " WHERE id=? AND balance>=?",
+            (amount_micro, amount_micro, user["id"], amount_micro),
         )
         if cursor.rowcount != 1:
             raise HTTPException(status_code=400, detail="Недостаточно DROSS")

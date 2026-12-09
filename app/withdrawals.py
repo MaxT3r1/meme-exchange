@@ -19,11 +19,14 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
 
     async with get_db() as db:
         cursor = await db.execute(
-            "UPDATE users SET balance=balance-? WHERE id=? AND balance>=?",
-            (total_micro, user_id, total_micro),
+            "UPDATE users SET balance=balance-?, paid_balance=paid_balance-?"
+            " WHERE id=? AND balance>=? AND paid_balance>=?",
+            (total_micro, total_micro, user_id, total_micro, total_micro),
         )
         if cursor.rowcount != 1:
-            raise ValueError(f"Нужно {total} DROSS с комиссией")
+            raise ValueError(
+                f"Нужно {total} DROSS, купленных за звёзды, с комиссией"
+            )
 
         try:
             cursor = await db.execute(
@@ -35,13 +38,17 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
         except Exception:  # noqa: BLE001 - сбой посреди операции
             if config.TURSO_URL:
                 await db.execute(
-                    "UPDATE users SET balance=balance+? WHERE id=?", (total_micro, user_id)
+                    "UPDATE users SET balance=balance+?, paid_balance=paid_balance+?"
+                    " WHERE id=?",
+                    (total_micro, total_micro, user_id),
                 )
                 await db.commit()
             else:
                 await db.rollback()
             raise
-        rows = await db.execute_fetchall("SELECT balance FROM users WHERE id=?", (user_id,))
+        rows = await db.execute_fetchall(
+            "SELECT balance, paid_balance FROM users WHERE id=?", (user_id,)
+        )
 
     return {
         "id": withdrawal_id,
@@ -49,6 +56,7 @@ async def create_withdrawal(user_id: int, stars: int) -> dict:
         "dross": total,
         "fee": fee,
         "balance": from_micro(rows[0]["balance"]),
+        "paid_balance": from_micro(rows[0]["paid_balance"]),
     }
 
 
@@ -78,9 +86,11 @@ async def set_status(withdrawal_id: int, status: str) -> dict | None:
         if cursor.rowcount != 1:
             return item
         if status == "rejected":
+            refund = to_micro(item["dross"])
             await db.execute(
-                "UPDATE users SET balance=balance+? WHERE id=?",
-                (to_micro(item["dross"]), item["user_id"]),
+                "UPDATE users SET balance=balance+?, paid_balance=paid_balance+?"
+                " WHERE id=?",
+                (refund, refund, item["user_id"]),
             )
         await db.commit()
 
